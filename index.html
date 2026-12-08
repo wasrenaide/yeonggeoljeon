@@ -580,13 +580,28 @@ function drawCharHead(u, x, y, size) {                                          
   ctx.imageSmoothingEnabled = false;
 }
 const pick = (list, x, y, k) => list[Math.floor(rand(x, y, k) * list.length)];
+// 속도: 큰 원본 칸을 매 프레임 줄여 그리면 폰에서 느리므로, 칸마다 한 번만 (화면 배율 x PS 크기로) 줄여서 저장해 두고 그걸 그린다
+const PS = 2.5;                                           // 저장 해상도 배율 (2단 확대(2배)에서도 선명하게)
+const scaledCache = new Map();
+function scaledPiece(img, id, sx, sy, sw, sh, k) {       // 원본 (sx,sy,sw,sh) 조각을 k배로 줄인 캔버스 (처음 한 번만 만듦)
+  let c = scaledCache.get(id);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    scaledCache.set(id, c);
+  }
+  return c;
+}
 function drawCell(sh, col, row, sx, cyWorld, flip) {     // 시트 칸 하나를 윗면 중심이 (sx, cyWorld)에 오게 그린다
   const X = SHEETX[sh]; if (!X.ok) return false;
   const cw = X.cw || 256, ch = X.ch || 256, cx = X.cx || 128;       // 칸 크기, 칸 안 가로 중심
   const s = TW / X.fw, dy = cyWorld - X.cy * s, srcX = (X.ox || 0) + col * cw, srcY = (X.oy || 0) + row * ch;
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  if (flip) { ctx.save(); ctx.translate(sx, 0); ctx.scale(-1, 1); ctx.drawImage(X.img, srcX, srcY, cw, ch, -cx * s, dy, cw * s, ch * s); ctx.restore(); }
-  else ctx.drawImage(X.img, srcX, srcY, cw, ch, sx - cx * s, dy, cw * s, ch * s);
+  const p = scaledPiece(X.img, `c${sh},${col},${row}`, srcX, srcY, cw, ch, s * PS), w = p.width / PS, h = p.height / PS;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
+  if (flip) { ctx.save(); ctx.translate(sx, 0); ctx.scale(-1, 1); ctx.drawImage(p, -cx * s, dy, w, h); ctx.restore(); }
+  else ctx.drawImage(p, sx - cx * s, dy, w, h);
   ctx.imageSmoothingEnabled = false;
   return true;
 }
@@ -686,8 +701,9 @@ function drawUnit(u) {
   ctx.globalAlpha = (u.moved && u.team === 'ally') ? 0.55 : 1;   // 행동 끝난 유닛은 흐리게
   if (img) {
     const S = CH[u.sh || 0], r = u.spr, c = u.face ?? 2, s = charScale(r);
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(S.img, c * 288, r * 216, 288, 216, sx - 144 * s, fy - 2 - S.foot[r][c] * s, 288 * s, 216 * s);   // 발이 칸 중심에 오게
+    const p = scaledPiece(S.img, `h${u.sh || 0},${r},${c}`, c * 288, r * 216, 288, 216, s * PS);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(p, sx - 144 * s, fy - 2 - S.foot[r][c] * s, p.width / PS, p.height / PS);   // 발이 칸 중심에 오게
     ctx.imageSmoothingEnabled = false;
     barTop = (S.foot[r][c] - S.top[r][c]) * s + 6;
   } else if (u.hero) drawSprite(HERO, PAL_ALLY, sx, fy, 2);
