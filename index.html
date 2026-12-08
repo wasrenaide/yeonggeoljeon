@@ -33,7 +33,8 @@ let rotDeg = 0;                   // 화면 강제 회전 각도 (0 / 90 / -90)
 let W = 640;                      // 화면 논리 폭 (높이는 480 고정, 폭은 폰 비율에 맞춤)
 let OX = 320;
 const OY = 62;         // 맵 원점(화면상 맨 위 꼭짓점)
-const LIFT = 8;                  // 언덕 높이(px)
+const LEVEL = 18;                // 높이 한 단계(px)
+const WATERH = 0.5;              // 물 표면 높이(단계): 땅이 물보다 반 단만 높게 -> 얕은 강둑
 
 // ---------- 지형 ----------
 const TERRAIN = {
@@ -42,25 +43,115 @@ const TERRAIN = {
   F: { name: '숲',   def: 20, top: ['#3f8a33', '#4b9a3d', '#357a2a'] },
   W: { name: '강',   def: 0,  top: ['#2f6fc0', '#4a8ad8', '#2a5fa8'] },
   H: { name: '언덕', def: 15, top: ['#7da24a', '#8db556', '#6a8d3e'] },
+  T: { name: '수풀', def: 10, top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 나무 한 그루
+  R: { name: '강가', def: 0,  top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 풀밭+물가 절벽
+  S: { name: '계단', def: 0,  top: ['#b58f58', '#c4a068', '#9f7c49'] },   // 언덕 오르내림
+  B: { name: '다리', def: 0,  top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },
+  M: { name: '산',   def: 30, top: ['#7a7468', '#8a8478', '#6a645a'] },   // 통행 불가
+  P: { name: '목책', def: 25, top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 통행 불가
+  K: { name: '여울목', def: 0, top: ['#4a8ad8', '#5a9ae8', '#3a7ac8'] },   // 얕은 물, 걸어서 건넘
+  Z: { name: '대숲', def: 15, top: ['#6a9a3a', '#7aaa4a', '#5a8a2e'] },   // 대나무 숲
+  L: { name: '고지', def: 25, top: ['#7a8a4a', '#8a9a56', '#6a7a3e'] },   // 계단 있는 높은 땅
+  X: { name: '성벽', def: 40, top: ['#8a8478', '#9a9488', '#7a746a'] },   // 통행 불가
+  N: { name: '성문', def: 35, top: ['#8a8478', '#9a9488', '#7a746a'] },
+  O: { name: '연못', def: 0,  top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 풀밭 한쪽에 물웅덩이
+  Y: { name: '늪',   def: 0,  top: ['#3a5a3a', '#486a46', '#2e4a30'] },   // 이동이 느림
+  E: { name: '경사', def: 5,  top: ['#7da24a', '#8db556', '#6a8d3e'] },   // 높이가 다른 두 땅을 잇는 비탈
+  V: { name: '망루', def: 30, top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },
+  C: { name: '막사', def: 20, top: ['#c8b88a', '#d8c89a', '#b8a87a'] },
+  A: { name: '녹각', def: 15, top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },   // 마름쇠 방책
+  U: { name: '폐허', def: 20, top: ['#8a8478', '#9a9488', '#7a746a'] },
+  Q: { name: '우물', def: 0,  top: ['#8a8478', '#9a9488', '#7a746a'] },
+  J: { name: '바위', def: 30, top: ['#8a8478', '#9a9488', '#7a746a'] },
 };
-const MAP = [
-  'FFGGGGGGGGGGWWWW',
-  'FGGGGGDDDGGGGWWW',
-  'GGGGDDDGGGHHGGWW',
-  'GGGDDGGGGHHHGGGW',
-  'GGDDGGFFGGHGGGGG',
-  'GDDGGGFFFGGGGDDG',
-  'DDGGGGGFGGGGDDGG',
-  'GGWWWWWWWWDDGGGG',
-  'GGGGGGWWWWDDGGGG',
-  'GGHHGGGGGGDDGGFF',
-  'GHHHGGFFGGGDGGFF',
-  'GGHGGFFFGGGDGGGG',
-  'GGGGGGFGGGDDGGGG',
-  'DDGGGGGGGDDGGGGG',
-  'GDDDGGGGDDGGGHHG',
-  'GGGDDDDDDGGGGHHG',
-];
+// ---------- 맵 모음 (주소 뒤에 ?map=simple 을 붙이면 단순 평원 지도) ----------
+// 지형 글자 (G 평지 D 길 W 강 B 다리 K 여울 F 숲 T 나무 Z 대숲 M 산 J 바위 X 성벽 N 성문 P 목책 V 망루 C 막사 A 녹각 U 폐허 Q 우물 S 계단 E 경사 Y 늪)
+// 높이: 0 = 강/물, 1 = 땅, 2·3 = 고지. 경사/계단 칸은 '높은 쪽' 높이를 적는다 (높은 쪽은 위(NE) 또는 왼쪽 위(NW)). 다리·여울은 땅과 같은 높이 1로 본다
+// units: 아군 5명(관우 먼저), 적군 6명의 시작 칸 [x, y]
+const MAP_SETS = {
+  castle: {   // 시안(예시_지도_115511) 구성: 대각선 강, 성채 고지, 진지, 산
+    map: [
+    'WWWVGPUUGMMMMGGG',
+    'WWWPCPUUGGMMMGGG',
+    'WWWPPPGGGGGGGGGG',
+    'GGWWWGGGGGGGGGGG',
+    'GGGWWWGGGGJJEFTF',
+    'GGGGWWWDDDGGGTFF',
+    'GGGGGWWBGDDDGFFT',
+    'XXXXGGWBWGGDDFTF',
+    'XCGXGGGBWWGGDDDD',
+    'XGGXGGGDWWWGGFFT',
+    'XGGNSGSDGWWKGGGG',
+    'XGQXGGGDGGKKZZZG',
+    'XXXXGGGDGGGWZZZG',
+    'FTFFFTGDGJGGYYWG',
+    'FFTFFFGDJJGGWWWG',
+    'FFFTFFGDGGGGWWWW',
+  ],
+    hgt: [
+    '0001111112222221',
+    '0001111112222221',
+    '0000111112222221',
+    '1100011112222221',
+    '1110001111112111',
+    '1111000111111111',
+    '1111100111111111',
+    '3333110101111111',
+    '3333111100111111',
+    '3333111100011111',
+    '3333322110001111',
+    '3333111111001111',
+    '3333111111100111',
+    '1111111111110001',
+    '1111111111110001',
+    '1111111111110000',
+  ],
+    units: [[7,10],[5,9],[5,11],[7,12],[9,11],[8,5],[10,6],[9,3],[12,5],[12,7],[10,8]], cursor: [7, 10], faces: [2, 0], extra: [[8,11],[6,11]] },
+  simple: {   // 평지와 길 (예시120444)
+    map: [
+    'GGGGGGGGGGGGDGGG',
+    'GGGGGGGGGGGGDGGG',
+    'GGGGGGGGGGGDDGGG',
+    'GGGGGGGGGGDDGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGDDDDDDDDDGG',
+    'GGGGGDGGGGGGGDDD',
+    'GGGGGDGGGGGGGGGG',
+    'GGGGGDGGGGGGGGGG',
+    'GGGGGDGGGGGGGGGG',
+    'DDDDDDGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+  ],
+    hgt: [
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+  ],
+    units: [[7,7],[5,6],[5,8],[7,5],[3,7],[9,7],[11,6],[11,8],[13,7],[10,5],[12,9]], cursor: [7, 7], faces: [3, 1], extra: [[5,7],[7,9]] },
+};
+const MAP_ID = (new URLSearchParams(location.search).get('map') in MAP_SETS) ? new URLSearchParams(location.search).get('map') : 'castle';
+const MAP = MAP_SETS[MAP_ID].map;
+const HGT_RAW = MAP_SETS[MAP_ID].hgt;
+
+const HGT = HGT_RAW.map((row, y) => [...row].map((c, x) => 'BK'.includes(MAP[y][x]) ? '1' : c).join(''));
+const HMAX = Math.max(...HGT.join('').split('').map(Number));
 const N = MAP.length;
 
 // ---------- 도트 스프라이트 (문자 = 팔레트 키) ----------
@@ -144,24 +235,104 @@ function drawSprite(rows, pal, x, y, scale) {   // (x,y) = 발 중앙 하단
 
 // ---------- 유닛 ----------
 const units = [
-  { name:'관우',   team:'ally',  hero:true, x:7, y:12, lv:12, hp:148, max:170, atk:34, def:22, mov:5, cls:'장수', mp:20, maxMp:20, tactics:['fire', 'heal'] },
-  { name:'아군 병사', team:'ally',  x:6, y:13, lv:5, hp:52, max:60, atk:14, def:10, mov:4, cls:'보병' },
-  { name:'아군 병사', team:'ally',  x:8, y:13, lv:5, hp:60, max:60, atk:14, def:10, mov:4, cls:'보병' },
-  { name:'아군 병사', team:'ally',  x:7, y:14, lv:4, hp:48, max:55, atk:13, def:9,  mov:4, cls:'보병' },
-  { name:'아군 병사', team:'ally',  x:5, y:12, lv:4, hp:50, max:55, atk:13, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:8, y:2, lv:5, hp:58, max:60, atk:15, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:9, y:3, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:7, y:3, lv:4, hp:44, max:55, atk:14, def:8,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:10, y:4, lv:6, hp:70, max:70, atk:16, def:11, mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:8, y:4, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:11, y:5, lv:5, hp:56, max:60, atk:15, def:10, mov:4, cls:'보병' },
+  { name:'관우',   team:'ally',  hero:true, x:7, y:7, lv:12, hp:148, max:170, atk:34, def:22, mov:5, cls:'장수', mp:20, maxMp:20, tactics:['fire', 'heal', 'rally'] },
+  { name:'아군 병사', team:'ally',  x:6, y:7, lv:5, hp:52, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:6, y:6, lv:5, hp:60, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:7, y:6, lv:4, hp:48, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:5, y:7, lv:4, hp:50, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:9, y:7, lv:5, hp:58, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:7, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:8, lv:4, hp:44, max:55, atk:14, def:8,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:11, y:7, lv:6, hp:70, max:70, atk:16, def:11, mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:11, y:8, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:6, lv:5, hp:56, max:60, atk:15, def:10, mov:4, cls:'보병' },
 ];
-const cursor = { x: 7, y: 12 };
+units.forEach((u, i) => { [u.x, u.y] = MAP_SETS[MAP_ID].units[i]; });
+// 캐릭터 그림을 쓰는 아군 (spr = 그림 시트의 행). 나머지는 도트 병사
+units[0].spr = 1;
+[['유비', 0], ['장비', 2], ['조운', 3]].forEach(([n, r], i) => { units[i + 1].name = n; units[i + 1].spr = r; });
+units[4].name = '아군 보병'; units[4].sh = 1; units[4].spr = 0;   // 일반병 시트의 보병
+// 병과별 능력 보정 (mov 이동력 / rng 사거리 / 나머지는 기본 능력치에 더하기)
+const CLASS_STAT = {
+  '보병':     { mov: 0,  rng: 1 },
+  '기병':     { mov: 2,  rng: 1, atk: 3, def: -1 },              // 빠르고 공격이 셈
+  '궁병':     { mov: 0,  rng: 2, atk: -1, hp: -10 },             // 2칸 밖에서 쏨, 몸은 약함
+  '철갑기병': { mov: 1,  rng: 1, atk: 2, def: 6, hp: 15 },       // 단단한 돌격병
+};
+function setClass(u, cls) {
+  const s = CLASS_STAT[cls];
+  u.cls = cls; u.rng = s.rng; u.mov += s.mov; u.atk += s.atk || 0; u.def += s.def || 0;
+  u.max += s.hp || 0; u.hp += s.hp || 0;
+}
+// 아군 일반병 추가: 궁병 + 기병 (초록색 시트 = sh 1)
+[['아군 궁병', 2, 4], ['아군 기병', 1, 5]].forEach(([n, r, lv], i) => {
+  units.push({ name: n, team: 'ally', sh: 1, spr: r, x: 0, y: 0, lv, hp: 50 + lv * 2, max: 50 + lv * 2, atk: 9 + lv, def: 5 + lv, mov: 4, cls: '보병' });
+  const u = units[units.length - 1]; [u.x, u.y] = MAP_SETS[MAP_ID].extra[i];
+  setClass(u, ['보병', '기병', '궁병', '철갑기병'][r]);
+});
+// 적군: 붉은색 일반병 시트. 보병 3 + 궁병 1 + 기병 1 + 철갑기병 1
+units.filter(u => u.team === 'enemy').forEach((u, i) => {
+  u.sh = 2; u.spr = [0, 0, 0, 2, 1, 3][i];
+  const cls = ['보병', '기병', '궁병', '철갑기병'][u.spr];
+  setClass(u, cls);
+  if (cls !== '보병') u.name = '적 ' + cls;
+});
+units.forEach(u => { if (u.spr !== undefined) u.face = MAP_SETS[MAP_ID].faces[u.team === 'ally' ? 0 : 1]; });   // 시작할 때 보는 방향 (0 SW, 1 NW, 2 NE, 3 SE)
+// ---------- 사기 ----------
+// 사기(0~100): 공격을 받으면 조금씩 떨어지고, 낮을수록 공격력이 약해짐 (100: x1.0 / 50: x0.8 / 0: x0.6)
+const MORALE_MAX = 100, MORALE_LOSS = 5;
+units.forEach(u => { u.mmax = MORALE_MAX; u.morale = MORALE_MAX; });     // mmax: 사기 상한 (레벨업 때 매력만큼 성장)
+const moraleMul = u => 0.6 + 0.4 * u.morale / u.mmax;
+
+// ---------- 능력치 / 경험치 / 레벨업 ----------
+// 능력치(0~100): 지력·통솔·무력·정치·매력. units 배열과 같은 순서 [지력, 통솔, 무력, 정치, 매력]
+//   레벨업 성장: 공격 = 무력+통솔 / 방어 = 통솔+지력 / 이동 = 통솔+매력 / 사기(상한) = 매력 / 군량 소모 = 정치
+const STATS = [
+  [78, 92, 98, 68, 90],                                    // 관우
+  [40, 55, 60, 45, 50], [30, 62, 58, 40, 45], [50, 45, 50, 55, 52], [35, 50, 64, 38, 42],   // 아군 병사
+  [30, 50, 55, 35, 35], [28, 48, 60, 32, 30], [40, 45, 45, 40, 38],                         // 적 병사
+  [35, 60, 66, 45, 40], [32, 52, 58, 38, 36], [34, 50, 56, 42, 38],
+  [45, 48, 52, 40, 44], [30, 52, 62, 36, 40],               // 아군 궁병, 아군 기병 (맨 끝에 추가됨)
+];
+const EXP0 = [40, 20, 60, 0, 85, 0, 0, 0, 0, 0, 0, 10, 10];          // 시작 경험치 (100이 되면 레벨업)
+units.forEach((u, i) => { [u.int, u.lead, u.war, u.pol, u.cha] = STATS[i]; u.exp = EXP0[i]; });
+const MAX_MOV = 8;
+const grow = (v, k) => { const x = k * v / 100, f = Math.floor(x); return f + (Math.random() < x - f ? 1 : 0); };   // 평균 k*v/100 (소수는 확률로)
+const ration = u => Math.max(1, Math.round((1 + u.lv * 0.4) * (1.6 - u.pol / 100)));   // 턴당 군량 소모 (정치가 높을수록 적음)
+function toast(msg) { game.toasts.push(msg); }
+function levelUp(u) {
+  u.lv++;
+  const g = { atk: grow((u.war + u.lead) / 2, 3), def: grow((u.lead + u.int) / 2, 2.5),
+              mov: u.mov >= MAX_MOV ? 0 : grow((u.lead + u.cha) / 2, 0.35), mor: grow(u.cha, 2.5) };
+  u.atk += g.atk; u.def += g.def; u.mov += g.mov; u.mmax += g.mor; u.morale += g.mor;
+  popup(u, 'LEVEL UP!', '#ffe650', -30, 300);
+  const parts = [['공격', g.atk], ['방어', g.def], ['이동', g.mov], ['사기', g.mor]].filter(q => q[1] > 0).map(q => `${q[0]}+${q[1]}`);
+  toast(`${u.name} Lv ${u.lv}!  ${parts.join('  ') || '변화 없음'}`);
+}
+function gainExp(u, n) {
+  if (u.team !== 'ally' || u.hp <= 0 || n <= 0) return;
+  popup(u, `EXP+${n}`, '#ffd070', -16, 150);
+  u.exp += n;
+  while (u.exp >= 100) { u.exp -= 100; levelUp(u); }
+}
+const attackExp = (a, d) => 12 + (d.hp <= 0 ? 25 : 0) + 3 * Math.max(0, d.lv - a.lv);   // 공격 경험치 (처치 보너스, 강한 적일수록 많이)
+function consumeFood() {                                 // 턴이 바뀔 때 군량 소모
+  const need = units.filter(u => u.team === 'ally').reduce((n, u) => n + ration(u), 0);
+  if (game.food >= need) { game.food -= need; return; }
+  game.food = 0;
+  units.filter(u => u.team === 'ally').forEach(u => { u.morale = Math.max(0, u.morale - 10); });
+  toast('군량이 부족합니다! 아군 사기 -10');
+}
+// 병종별 반격 여부 (보병은 반격 없음 — 나중에 궁병/기병/장수 등을 여기에 추가)
+const CLASS_COUNTER = { '보병': false, '장수': true, '기병': true, '철갑기병': true, '궁병': false };
+const canCounter = u => CLASS_COUNTER[u.cls] ?? false;
+const rngOf = u => u.rng || 1;                            // 공격 사거리(칸)
+const cursor = { x: MAP_SETS[MAP_ID].cursor[0], y: MAP_SETS[MAP_ID].cursor[1] };
 
 // ---------- 2단계: 게임 상태 / 이동 범위 ----------
 const MAX_TURN = 15;
-const game = { phase: 'player', turn: 1, sel: null, reach: null, atk: null, now: 0, cmd: null, fx: [] };   // cmd: 지시 메뉴 상태, fx: 떠오르는 데미지 글자
-const COST = { G: 1, D: 1, F: 2, H: 2, W: 99 };    // 지형별 이동 비용(강은 통과 불가)
+const game = { toasts: [], toast: null, food: 400, phase: 'player', turn: 1, sel: null, reach: null, atk: null, now: 0, cmd: null, fx: [] };   // cmd: 지시 메뉴 상태, fx: 떠오르는 데미지 글자
+const COST = { G: 1, D: 1, F: 2, H: 2, W: 99, T: 2, R: 1, S: 1, B: 1, M: 99, P: 99, K: 2, Z: 2, L: 3, X: 99, N: 1, Y: 3, O: 2, E: 1, V: 99, C: 99, A: 3, U: 2, Q: 99, J: 99 };    // 지형별 이동 비용 (99 = 통과 불가: 강/산/목책)
 const key = (x, y) => y * N + x;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -176,7 +347,7 @@ function reachable(u) {
     const c = queue.shift();
     for (const [dx, dy] of DIRS) {
       const nx = c.x + dx, ny = c.y + dy;
-      if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N || !canStep(c.x, c.y, nx, ny)) continue;
       const cost = c.cost + COST[MAP[ny][nx]];
       if (cost > u.mov) continue;
       const o = unitAt(nx, ny);
@@ -198,9 +369,9 @@ function reachable(u) {
 function attackable(u, reach) {
   const set = new Set();
   for (const n of reach.values()) {
-    for (const [dx, dy] of DIRS) {
-      const o = unitAt(n.x + dx, n.y + dy);
-      if (o && o.team !== u.team) set.add(key(o.x, o.y));
+    for (const o of units) {
+      const d = Math.abs(o.x - n.x) + Math.abs(o.y - n.y);
+      if (o.team !== u.team && d >= 1 && d <= rngOf(u)) set.add(key(o.x, o.y));
     }
   }
   return set;
@@ -224,7 +395,7 @@ function endTurn() {                                     // 아군 턴 종료 ->
   if (game.cmd || game.phase !== 'player' || anyAnim()) return;
   deselect();
   game.phase = 'enemy';
-  setZoom(0, VCX, VCY);                                  // 적 움직임이 다 보이게 전체 맵으로
+  game.saved = { zlv, cx: cam.cx, cy: cam.cy };          // 내가 보던 자리/배율 기억 (배율은 그대로 두고, 움직이는 적을 따라감)
   setTimeout(enemyTurn, 500);
 }
 // ---------- 적 턴 AI ----------
@@ -239,7 +410,7 @@ function allyDistMap(foes) {                             // 아군들로부터 �
     if (c.c > best.get(key(c.x, c.y))) continue;
     for (const [dx, dy] of DIRS) {
       const nx = c.x + dx, ny = c.y + dy;
-      if (nx < 0 || ny < 0 || nx >= N || ny >= N || MAP[ny][nx] === 'W') continue;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N || COST[MAP[ny][nx]] >= 99 || !canStep(c.x, c.y, nx, ny)) continue;
       const cost = c.c + COST[MAP[ny][nx]], old = best.get(key(nx, ny));
       if (old !== undefined && old <= cost) continue;
       best.set(key(nx, ny), cost); queue.push({ x: nx, y: ny, c: cost });
@@ -251,9 +422,9 @@ function pickEnemyMove(e) {                              // 이동 칸 + 공격 
   const reach = reachable(e), foes = units.filter(u => u.team === 'ally');
   let best = null;
   for (const n of reach.values()) {                      // 1순위: 공격 가능한 칸 (약한 적/관우 우선, 방어 지형 선호)
-    for (const [dx, dy] of DIRS) {
-      const t = unitAt(n.x + dx, n.y + dy);
-      if (!t || t.team === e.team) continue;
+    for (const t of units) {
+      const d = Math.abs(t.x - n.x) + Math.abs(t.y - n.y);
+      if (t.team === e.team || d < 1 || d > rngOf(e)) continue;
       const score = (100 - t.hp) + (t.hero ? 30 : 0) + TERRAIN[MAP[n.y][n.x]].def - n.cost;
       if (!best || score > best.score) best = { node: n, target: t, score };
     }
@@ -273,6 +444,7 @@ async function enemyTurn() {
     if (!units.includes(e)) continue;
     const m = pickEnemyMove(e);
     if (!m) continue;
+    if (m.node.x !== e.x || m.node.y !== e.y || m.target) { game.follow = e; await wait(zlv > 0 ? 550 : 0); }   // 행동하는 적에게 화면을 맞춤
     if (m.node.x !== e.x || m.node.y !== e.y) {
       const path = []; for (let n = m.node; n; n = n.prev) path.unshift({ x: n.x, y: n.y });
       e.anim = { path, t0: game.now, per: 130 };
@@ -283,7 +455,7 @@ async function enemyTurn() {
     if (m.target && units.includes(m.target)) {
       hit(e, m.target);
       await wait(450);
-      if (m.target.hp > 0) hit(m.target, e);             // 반격
+      if (m.target.hp > 0 && canCounter(m.target) && dist(e, m.target) <= rngOf(m.target)) hit(m.target, e);   // 반격 (반격 가능한 병종만)
     }
     await wait(350);
     checkEnd();
@@ -291,8 +463,25 @@ async function enemyTurn() {
   if (gameOver()) return;
   units.forEach(u => { u.moved = false; });
   game.turn++;
+  consumeFood();
   if (game.turn > MAX_TURN) { game.phase = 'lost'; game.why = `${MAX_TURN}턴 안에 적을 쓰러뜨리지 못했습니다`; return; }
+  game.follow = null;
+  restoreView();
   game.phase = 'player';
+}
+function restoreView() {                                 // 내 턴이 되면 보던 자리/배율로 부드럽게 복귀
+  const v = game.saved; if (!v) return;
+  const z = zoomOf(v.zlv);
+  zlv = v.zlv;
+  Object.assign(cam, { wx: v.cx, wy: v.cy, tz: z, tax: VCX, tay: VCY,
+    ax: VCX + (v.cx - cam.cx) * cam.z, ay: VCY + (v.cy - cam.cy) * cam.z });   // 지금 화면에서 끊김 없이 이어지게
+  game.saved = null;
+}
+function autoEndTurn() {                                // 아군이 모두 행동을 마치면 잠시 뒤 자동으로 적 턴
+  const mine = units.filter(u => u.team === 'ally');
+  if (game.phase !== 'player' || game.cmd || game.sel || anyAnim() || !mine.length || mine.some(u => !u.moved)) { game.autoAt = 0; return; }
+  if (!game.autoAt) game.autoAt = game.now + 800;        // 마지막 행동 결과(데미지 글자)를 잠깐 보여줌
+  else if (game.now >= game.autoAt) { game.autoAt = 0; endTurn(); }
 }
 function checkEnd() {                                    // 승패 판정
   if (gameOver()) return;
@@ -306,11 +495,30 @@ function unitPos(u) {
   const a = u.anim, e = (game.now - a.t0) / a.per, i = Math.floor(e);
   if (i >= a.path.length - 1) { u.anim = null; return { fx: u.x, fy: u.y }; }
   const p = a.path[i], q = a.path[i + 1], f = e - i;
+  if (u.spr !== undefined && (q.x !== p.x || q.y !== p.y)) u.face = faceOf(q.x - p.x, q.y - p.y);
   return { fx: p.x + (q.x - p.x) * f, fy: p.y + (q.y - p.y) * f };
 }
 
 // ---------- 좌표 변환 ----------
-const lift = (x, y) => (MAP[y][x] === 'H' ? LIFT : 0);
+const hAt = (x, y) => +HGT[y][x];
+const isSlope = c => c === 'E' || c === 'S';
+function slopeAxis(x, y) {                               // 'y': 높은 쪽이 NE(위쪽 오른쪽) / 'x': 높은 쪽이 NW(위쪽 왼쪽) / null: 잘못 놓음
+  const h = hAt(x, y);
+  if (y > 0 && y < N - 1 && hAt(x, y - 1) === h && hAt(x, y + 1) === h - 1) return 'y';
+  if (x > 0 && x < N - 1 && hAt(x - 1, y) === h && hAt(x + 1, y) === h - 1) return 'x';
+  return null;
+}
+const lift = (x, y) => (MAP[y][x] === 'K' ? WATERH : hAt(x, y) - (isSlope(MAP[y][x]) && slopeAxis(x, y) ? 0.5 : 0)) * LEVEL;   // 여울은 물높이   // 그 칸 바닥의 높이(px)
+function edgeH(x, y, dx, dy) {                           // 칸 (x,y)의 (dx,dy)쪽 가장자리 높이 (null = 그쪽으론 못 지나감)
+  const h = hAt(x, y);
+  if (!isSlope(MAP[y][x])) return h;
+  const ax = slopeAxis(x, y); if (!ax) return h;
+  const hd = ax === 'y' ? [0, -1] : [-1, 0];
+  if (dx === hd[0] && dy === hd[1]) return h;
+  if (dx === -hd[0] && dy === -hd[1]) return h - 1;
+  return null;
+}
+const canStep = (x, y, nx, ny) => { const a = edgeH(x, y, nx - x, ny - y), b = edgeH(nx, ny, x - nx, y - ny); return a !== null && a === b; };
 const iso = (x, y) => ({ sx: OX + (x - y) * (TW / 2), sy: OY + (x + y) * (TH / 2) });
 
 // ---------- 타일 그리기 ----------
@@ -329,41 +537,128 @@ function diamond(cx, top, fill, stroke) {
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
 }
-function drawTile(x, y) {
-  const t = MAP[y][x], T = TERRAIN[t], l = lift(x, y);
-  const { sx, sy } = iso(x, y);
-  const top = sy - l;
-
-  if (l) {                                   // 언덕 옆면
-    ctx.fillStyle = '#6b5030';
-    ctx.beginPath();
-    ctx.moveTo(sx - TW/2, top + TH/2); ctx.lineTo(sx, top + TH);
-    ctx.lineTo(sx, top + TH + l); ctx.lineTo(sx - TW/2, top + TH/2 + l);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#4e3a22';
-    ctx.beginPath();
-    ctx.moveTo(sx + TW/2, top + TH/2); ctx.lineTo(sx, top + TH);
-    ctx.lineTo(sx, top + TH + l); ctx.lineTo(sx + TW/2, top + TH/2 + l);
-    ctx.closePath(); ctx.fill();
-  }
-  diamond(sx, top, T.top[0]);
-
-  // 질감 점
-  for (let k = 0; k < 14; k++) {
-    const dx = (rand(x, y, k) - 0.5) * TW * 0.9;
-    const dy = (rand(x, y, k + 50) - 0.5) * TH * 0.9;
-    if (Math.abs(dx) / (TW / 2) + Math.abs(dy) / (TH / 2) > 0.85) continue;
-    ctx.fillStyle = T.top[1 + (k % 2)];
-    ctx.fillRect(Math.round(sx + dx), Math.round(top + TH / 2 + dy), 2, 1);
-  }
-  if (t === 'W') {                           // 물결
-    ctx.fillStyle = '#bfe0ff';
-    for (let k = 0; k < 3; k++) {
-      const dx = (rand(x, y, k + 9) - 0.5) * 20, dy = (rand(x, y, k + 19) - 0.5) * 8;
-      ctx.fillRect(Math.round(sx + dx), Math.round(top + TH / 2 + dy), 6, 1);
+// ---------- 타일 그림 (assets/tiles/*.png, tools/make_tiles.py 로 만든 것) ----------
+// 그림이 아직 없거나 못 불러오면 아래 drawTile 의 코드 그림으로 자동 대체된다.
+const TILE_IMG = {};
+let tileInfo = null;
+fetch('assets/tiles.json').then(r => r.json()).then(info => {
+  tileInfo = info;
+  Object.keys(info).filter(k => k !== 'dw').forEach(n => {
+    const im = new Image(); im.onload = () => { TILE_IMG[n] = im; }; im.src = `assets/tiles/${n}.png`;
+  });
+}).catch(() => {});
+// ---------- 타일 그림 (일괄타일 시트 원본 그대로, 칸 256x256 / 4x4) ----------
+// 시트: 1 풀·물·길 / 2 물·물가 / 3 길 16장 / 4 절벽 블록·경사·계단 / 5 숲·산·늪 / 6 성벽·문·목책·다리 / 9 진지 소품·여울
+// cy = 칸 안에서 윗면 마름모 중심의 높이, fw = 윗면 폭 (둘 다 그림에서 잰 값)
+const SHEETX = { 1: { cy: 122, fw: 240 }, 2: { cy: 125, fw: 244 }, 3: { cy: 112, fw: 240 }, 4: { cy: 95, fw: 244 },
+                 5: { cy: 144, fw: 240 }, 6: { cy: 122, fw: 230 }, 9: { cy: 122, fw: 240 }, 10: { cy: 125, fw: 240 }, 11: { cy: 127, fw: 249 }, 12: { cy: 123, fw: 232 }, 13: { cy: 180, fw: 651, cw: 672, ch: 378, cx: 336 },
+                 14: { cy: 162, fw: 304, cw: 336, ch: 300, cx: 168 },
+                 15: { cy: 52.5, fw: 181, cw: 206, ch: 128, cx: 103, ox: 260, oy: 9 },
+                 16: { cy: 82, fw: 290, cw: 332, ch: 200, cx: 161.5, ox: 13, oy: 275 } };   // 16: 길122427 평지 풀 4장 (2번째 칸 들꽃)   // 15: 길122057 통일 세트 (타일 186x119, 간격 206x122). fw를 실제 폭보다 약간 작게 잡아 타일끼리 살짝 겹치게 함 -> 칸 사이 이음선이 안 보임   // 14: 코너 2장 (길121816, 336x300 칸): 1열 = 아래 코너(SE+SW), 2열 = 위 코너(NW+NE)
+for (const k in SHEETX) { const im = new Image(); im.onload = () => { SHEETX[k].ok = true; }; im.src = 'assets/tiles' + k + '.png'; SHEETX[k].img = im; }
+// ---------- 캐릭터 그림 (assets/characters1.png = 캐릭터1_유비관우장비조운.png 원본 그대로) ----------
+// 4행(0 유비 1 관우(기마) 2 장비 3 조운(기마)) x 4열(방향 0 SW, 1 NW, 2 NE, 3 SE), 칸 288x216
+// 시트 0: 영웅(유비 관우 장비 조운) / 시트 1: 아군 일반병(초록) / 시트 2: 적군 일반병(붉은색). 일반병 행: 0 보병, 1 기병, 2 궁병, 3 철갑기병
+const CH = [
+  { src: 'assets/characters1.png', foot: [[194, 182, 182, 194], [201, 199, 199, 204], [189, 179, 177, 189], [201, 198, 198, 200]],
+    top: [[33, 39, 39, 33], [13, 15, 15, 13], [36, 40, 40, 36], [10, 13, 13, 10]] },
+  { src: 'assets/characters2.png', foot: [[183, 177, 194, 202], [202, 199, 199, 202], [178, 177, 177, 179], [203, 199, 199, 203]],
+    top: [[48, 50, 50, 48], [14, 6, 17, 13], [52, 30, 30, 52], [12, 7, 15, 12]] },
+  { src: 'assets/characters3.png', foot: [[183, 177, 194, 202], [202, 199, 199, 202], [178, 177, 177, 179], [203, 199, 199, 203]],   // 시트 2: 적군(붉은색) 일반병, 시트 1과 같은 구성
+    top: [[48, 50, 50, 48], [14, 6, 17, 13], [52, 30, 30, 52], [12, 7, 15, 12]] },
+];
+CH.forEach(s => { s.img = new Image(); s.img.onload = () => { s.ok = true; }; s.img.src = s.src; });
+const hasChar = u => u.spr !== undefined && CH[u.sh || 0].ok;                                                      // 캐릭터 그림이 있는 유닛인가
+const charScale = row => (row === 1 || row === 3) ? 0.2 : 0.24;                                                  // 기마는 크게 그려져 있어서 작게
+const faceOf = (dx, dy) => Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 3 : 1) : (dy > 0 ? 0 : 2);                   // 걸음 방향 -> 열 (+x=SE, -x=NW, +y=SW, -y=NE)
+function drawCharHead(u, x, y, size) {                                                                             // 초상화: 정면 칸에서 얼굴 부분
+  const S = CH[u.sh || 0], row = u.spr;
+  if (!S.ok) return;
+  const top = S.top[row][0], sh = (row === 1 || row === 3) ? 110 : 100;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(S.img, 144 - sh / 2 - (row === 1 && !u.sh ? 20 : 0), row * 216 + top - 4, sh, sh, x, y, size, size);
+  ctx.imageSmoothingEnabled = false;
+}
+const pick = (list, x, y, k) => list[Math.floor(rand(x, y, k) * list.length)];
+function drawCell(sh, col, row, sx, cyWorld, flip) {     // 시트 칸 하나를 윗면 중심이 (sx, cyWorld)에 오게 그린다
+  const X = SHEETX[sh]; if (!X.ok) return false;
+  const cw = X.cw || 256, ch = X.ch || 256, cx = X.cx || 128;       // 칸 크기, 칸 안 가로 중심
+  const s = TW / X.fw, dy = cyWorld - X.cy * s, srcX = (X.ox || 0) + col * cw, srcY = (X.oy || 0) + row * ch;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (flip) { ctx.save(); ctx.translate(sx, 0); ctx.scale(-1, 1); ctx.drawImage(X.img, srcX, srcY, cw, ch, -cx * s, dy, cw * s, ch * s); ctx.restore(); }
+  else ctx.drawImage(X.img, srcX, srcY, cw, ch, sx - cx * s, dy, cw * s, ch * s);
+  ctx.imageSmoothingEnabled = false;
+  return true;
+}
+// 길: 이웃 길 방향(NW=1, NE=2, SE=4, SW=8) -> 시트 3 칸 (여러 장이면 칸 위치로 골라 섞음)
+// 길 그림 목록: [열, 행, 시트]. 시트 15(길122057)는 한 세트로 만든 길 (변 중앙 연결): 1행 직선, 2행 굽이, 3행 T자, 4행 십자·막다른 길
+// 방향 비트: NW=1, NE=2, SE=4, SW=8 (이웃 길이 있는 방향). 길이 맵 가장자리로 빠지는 한쪽 끝(1,2,4,8)은 직선으로 그림
+const ROAD3 = { 5: [[1,0,15]], 10: [[0,0,15],[2,0,15],[3,0,15]],
+  6: [[0,1,15]], 9: [[1,1,15]], 12: [[2,1,15]], 3: [[3,1,15]],
+  14: [[0,2,15]], 13: [[1,2,15]], 11: [[2,2,15]], 7: [[3,2,15]], 15: [[0,3,15]],
+  1: [[1,0,15]], 4: [[1,0,15]], 2: [[0,0,15],[2,0,15]], 8: [[0,0,15],[2,0,15]], 0: [[1,0,15]] };
+function tileArt(x, y) {                                 // 이 칸 윗면에 쓸 그림: {sh: 시트, s: [열,행], sflip: 좌우반전}
+  const at = (a, b) => (MAP[b] && MAP[b][a]) || null, isRoad = c => c !== null && 'DBSNE'.includes(c);
+  const sameX = c => at(x - 1, y) === c || at(x + 1, y) === c;       // 같은 글자가 x 방향 이웃에 있나 (벽 방향 결정)
+  switch (MAP[y][x]) {
+    case 'G': {
+      const wa = at(x + 1, y) === 'W', wb = at(x, y + 1) === 'W';     // 물이 오른쪽 아래 / 왼쪽 아래에 있으면 물가 그림
+      if (hAt(x, y) === 0) {
+        if (wa && wb) return { sh: 2, s: [0, 3] };
+        if (wa) return { sh: 2, s: [pick([0, 1, 2], x, y, 6), 1] };
+        if (wb) return { sh: 2, s: [pick([0, 1, 2], x, y, 6), 1], sflip: true };
+        if (at(x + 1, y + 1) === 'W') return { sh: 2, s: [0, 2] };
+      }
+      return { sh: 16, s: [rand(x, y, 7) < 0.08 ? 2 : [0, 1, 3][Math.floor(rand(x, y, 8) * 3)], 0] };   // 시트 16 풀 (3번째 칸은 들꽃)
     }
+    case 'D': {
+      const m = (isRoad(at(x - 1, y)) ? 1 : 0) | (isRoad(at(x, y - 1)) ? 2 : 0) | (isRoad(at(x + 1, y)) ? 4 : 0) | (isRoad(at(x, y + 1)) ? 8 : 0);
+      const c = pick(ROAD3[m], x, y, 9); return { sh: c[2] || 10, s: [c[0], c[1]] };
+    }
+    case 'W': return { sh: 2, s: [Math.floor(rand(x, y, 5) * 4), 0] };
+    case 'F': return { sh: 5, s: pick([[0, 1], [1, 1]], x, y, 11) };
+    case 'T': return { sh: 5, s: pick([[0, 0], [1, 0], [2, 0]], x, y, 12) };
+    case 'M': return { sh: 5, s: pick([[0, 2], [1, 2], [2, 2]], x, y, 13) };
+    case 'K': return { sh: 9, s: [0, 0] };
+    case 'Z': return { sh: 5, s: [3, 1] };
+    case 'Y': return { sh: 5, s: [3, 3] };
+    case 'J': return { sh: 5, s: [2, 3] };
+    case 'X': return { sh: 6, s: pick([[0, 0], [1, 0]], x, y, 15), sflip: sameX('X') };
+    case 'N': return { sh: 6, s: [sameX('X') ? 0 : 1, 2] };
+    case 'P': return { sh: 6, s: [0, 1], sflip: sameX('P') };
+    case 'B': return { sh: 6, s: [0, 3], sflip: at(x, y - 1) === 'W' || at(x, y + 1) === 'W' };
+    case 'V': return { sh: 9, s: [0, 2] };
+    case 'A': return { sh: 9, s: [1, 2] };
+    case 'C': return { sh: 9, s: [2, 2] };
+    case 'U': return { sh: 9, s: [3, 2] };
+    case 'Q': return { sh: 9, s: [3, 3] };
+    case 'E': return slopeAxis(x, y) === 'x' ? { sh: 4, s: [2, 1] } : { sh: 4, s: [pick([0, 1, 3], x, y, 16), 1] };
+    case 'S': return slopeAxis(x, y) === 'x' ? { sh: 4, s: [2, 3] } : { sh: 4, s: [pick([0, 1], x, y, 17), 3] };
   }
-  diamond(sx, top, null, 'rgba(0,0,0,0.22)'); // 그리드선
+  return { sh: 1, s: [0, 2] };
+}
+function drawMarks(x, y, t) {                            // 이동 범위(파랑)/공격 대상(빨강)/책략 대상 표시
+  const k = key(x, y), { sx, sy } = iso(x, y), top = sy - lift(x, y);
+  if (game.sel) {
+    const pulse = 0.35 + 0.1 * Math.sin(t / 200);
+    if (game.reach.has(k)) diamond(sx, top, `rgba(80,160,255,${pulse})`, 'rgba(160,210,255,0.8)');
+    if (game.atk.has(k)) diamond(sx, top, `rgba(255,60,60,${pulse})`, 'rgba(255,150,150,0.9)');
+  }
+  if (cmdActive() && game.cmd.mode === 'target' && game.cmd.targets.some(o => o.x === x && o.y === y)) {
+    const pulse = 0.4 + 0.15 * Math.sin(t / 150), ally = game.cmd.action.def.side === 'ally';
+    diamond(sx, top, ally ? `rgba(60,220,110,${pulse})` : `rgba(255,60,60,${pulse})`,
+      ally ? 'rgba(170,255,200,0.95)' : 'rgba(255,170,170,0.95)');
+  }
+}
+function drawTile(x, y) {
+  const c = MAP[y][x], h = hAt(x, y), { sx, sy } = iso(x, y), base = sy + TH / 2;   // base: 높이 0일 때 윗면 중심
+  const slope = isSlope(c) && slopeAxis(x, y);
+  if (!SHEETX[4].ok) { diamond(sx, sy - lift(x, y), TERRAIN[c].top[0]); return; }   // 그림이 아직 안 읽혔을 때
+  if (c === 'B' || c === 'K') { const a = tileArt(x, y); drawCell(a.sh, a.s[0], a.s[1], sx, base - (h - 1 + WATERH) * LEVEL, a.sflip); return; }   // 다리/여울: 물높이에 그림
+  for (let k = 1; k <= (slope ? h - 1 : h); k++) drawCell(4, Math.floor(rand(x, y, 20 + k) * 4), 0, sx, base - k * LEVEL);   // 절벽 블록 쌓기
+  if (c === 'G' && h > 0) return;                        // 높은 풀밭은 블록 윗면이 그대로 바닥
+  const a = tileArt(x, y);
+  drawCell(a.sh, a.s[0], a.s[1], sx, base - (c === 'W' ? WATERH : h) * LEVEL, a.sflip);   // 물은 반 단 높이
 }
 function drawTree(x, y) {                    // 숲 타일 위의 나무 (유닛 뒤/앞 정렬을 위해 별도)
   const { sx, sy } = iso(x, y);
@@ -385,28 +680,30 @@ function drawUnit(u) {
   const { fx, fy: gy } = unitPos(u);
   const { sx, sy } = iso(fx, gy);
   const fy = sy + TH / 2 + 7 - lift(Math.round(fx), Math.round(gy));       // 발 위치
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath(); ctx.ellipse(sx, fy - 2, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+  const img = hasChar(u);                                    // 캐릭터 그림이 있는 유닛
+  let barTop = u.hero ? 50 : 42;
+  if (!img) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(sx, fy - 2, 13, 5, 0, 0, Math.PI * 2); ctx.fill(); }
   ctx.globalAlpha = (u.moved && u.team === 'ally') ? 0.55 : 1;   // 행동 끝난 유닛은 흐리게
-  if (u.hero) drawSprite(HERO, PAL_ALLY, sx, fy, 2);
+  if (img) {
+    const S = CH[u.sh || 0], r = u.spr, c = u.face ?? 2, s = charScale(r);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(S.img, c * 288, r * 216, 288, 216, sx - 144 * s, fy - 2 - S.foot[r][c] * s, 288 * s, 216 * s);   // 발이 칸 중심에 오게
+    ctx.imageSmoothingEnabled = false;
+    barTop = (S.foot[r][c] - S.top[r][c]) * s + 6;
+  } else if (u.hero) drawSprite(HERO, PAL_ALLY, sx, fy, 2);
   else drawSprite(SOLDIER, u.team === 'ally' ? PAL_ALLY : PAL_ENEMY, sx, fy, 2);
   ctx.globalAlpha = 1;
+  const bw = 28, bx = Math.round(sx - bw / 2), by = Math.round(fy - barTop);   // 머리 위 체력/사기 바
+  ctx.fillStyle = '#000'; ctx.fillRect(bx - 1, by - 1, bw + 2, 7);
+  ctx.fillStyle = '#4a1a1a'; ctx.fillRect(bx, by, bw, 3);
+  const r = u.hp / u.max;
+  ctx.fillStyle = r > 0.5 ? '#3ac84a' : r > 0.25 ? '#e0c030' : '#d83a3a';
+  ctx.fillRect(bx, by, Math.max(1, Math.round(bw * r)), 3);
+  ctx.fillStyle = '#1a2a4a'; ctx.fillRect(bx, by + 4, bw, 1);
+  ctx.fillStyle = '#6ab0ff'; ctx.fillRect(bx, by + 4, Math.round(bw * u.morale / u.mmax), 1);
 }
 
 // ---------- 범위 하이라이트 ----------
-function drawHighlights(t) {
-  if (!game.sel) return;
-  const pulse = 0.35 + 0.1 * Math.sin(t / 200);
-  for (const n of game.reach.values()) {
-    const { sx, sy } = iso(n.x, n.y);
-    diamond(sx, sy - lift(n.x, n.y), `rgba(80,160,255,${pulse})`, 'rgba(160,210,255,0.8)');
-  }
-  for (const k of game.atk) {
-    const x = k % N, y = Math.floor(k / N);
-    const { sx, sy } = iso(x, y);
-    diamond(sx, sy - lift(x, y), `rgba(255,60,60,${pulse})`, 'rgba(255,150,150,0.9)');
-  }
-}
 
 // ---------- 입력 (마우스/터치/키보드) ----------
 const BTN = { x: 540, y: 338, w: 88, h: 28 };    // 턴 종료 버튼
@@ -439,18 +736,20 @@ const inBtn = (px, py) => px >= BTN.x && px <= BTN.x + BTN.w && py >= BTN.y && p
 // ---------- 카메라 (롱프레스 확대 / 드래그 이동) ----------
 let VCX = 320, MCX = 320;                                  // 맵 영역 화면 중심 / 맵 중심(월드)
 const VCY = 205, MAPH = 368;
-const MAP_Y0 = OY - LIFT - 14, MAP_Y1 = OY + N * TH + 6, MCY = (MAP_Y0 + MAP_Y1) / 2;   // 맵의 세로 범위(월드)
-const ZOOM_LV = [null, 2.0, 3.5];                          // 0 = 전체(화면에 맞춤), 1 = 1단 확대, 2 = 2단 확대
+const MAP_Y0 = OY - HMAX * LEVEL - 44, MAP_Y1 = OY + N * TH + 6, MCY = (MAP_Y0 + MAP_Y1) / 2;   // 맵의 세로 범위(월드)
+const ZOOM_2 = 2.0;                                        // 2단 확대 배율
 let FZ = 1;                                                // 전체 보기 배율 (layout에서 계산)
+const zoomOf = lv => lv === 0 ? FZ : lv === 1 ? Math.sqrt(FZ * ZOOM_2) : ZOOM_2;   // 0=전체, 1=1단(전체와 2단의 중간), 2=2단
 let zlv = 0;                                               // 현재 확대 단계
 const ZNAME = ['전체', '1단 확대', '2단 확대'];
 const cam = { z: 1, tz: 1, cx: VCX, cy: VCY, wx: VCX, wy: VCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY };
 const ZBTN = { x: 440, y: 338, w: 88, h: 28 };           // 확대 단계 버튼
+const GBTN = { x: 356, y: 338, w: 76, h: 28 };            // 격자(칸 좌표) 보기 버튼
 const inZBtn = (px, py) => px >= ZBTN.x && px <= ZBTN.x + ZBTN.w && py >= ZBTN.y && py <= ZBTN.y + ZBTN.h;
 const toWorld = (px, py) => ({ px: (px - VCX) / cam.z + cam.cx, py: (py - VCY) / cam.z + cam.cy });
 const toScreen = (wx, wy) => ({ px: (wx - cam.cx) * cam.z + VCX, py: (wy - cam.cy) * cam.z + VCY });
 function setZoom(lv, sx, sy) {                           // 누른 지점(sx,sy)을 고정한 채 lv단계로 (0이면 끝에 전체 맵 위치로 정렬)
-  const w = toWorld(sx, sy), z = lv === 0 ? FZ : ZOOM_LV[lv];
+  const w = toWorld(sx, sy), z = zoomOf(lv);
   zlv = lv;
   Object.assign(cam, { wx: w.px, wy: w.py, ax: sx, ay: sy, tz: z,
     tax: lv === 0 ? VCX + (w.px - MCX) * z : sx, tay: lv === 0 ? VCY + (w.py - MCY) * z : sy });
@@ -465,6 +764,11 @@ function toggleZoom() {                                  // 버튼: 전체 -> 1�
 }
 function updateCam() {
   const k = 0.2;
+  if (game.follow && game.phase === 'enemy' && zlv > 0) {   // 적 턴: 행동하는 적을 화면 가운데로 부드럽게 따라감 (배율 유지)
+    const f = game.follow, p = unitPos(f), s = iso(p.fx, p.fy);
+    const wx = s.sx, wy = s.sy - lift(f.x, f.y) + TH / 2, sp = toScreen(wx, wy);
+    Object.assign(cam, { wx, wy, ax: sp.px, ay: sp.py, tax: VCX, tay: VCY });
+  }
   cam.z += (cam.tz - cam.z) * k;
   cam.ax += (cam.tax - cam.ax) * k; cam.ay += (cam.tay - cam.ay) * k;
   if (Math.abs(cam.tz - cam.z) < 0.003) { cam.z = cam.tz; cam.ax = cam.tax; cam.ay = cam.tay; }
@@ -482,6 +786,7 @@ function updateCam() {
 // side: 대상 편(enemy/ally), range: 사거리(칸), heal/dmg: 회복/피해량, mp: 소비 MP
 const TACTICS = [
   { id: 'fire', name: '화계', mp: 5, range: 3, side: 'enemy', power: 1.0, desc: '불을 질러 적을 공격 (방어 무시, 사거리 3)' },
+  { id: 'rally', name: '고무', mp: 6, range: 2, side: 'ally', morale: 30, desc: '아군 1명의 사기를 30 올림 (자신 포함, 사거리 2)' },
   { id: 'heal', name: '치유', mp: 4, range: 2, side: 'ally',  heal: 40,    desc: '아군 1명의 HP를 40 회복 (자신 포함, 사거리 2)' },
 ];
 const ITEMS = [
@@ -501,10 +806,10 @@ function targetsFor(u, def) {                            // 책략/도구/공격
   return units.filter(o => {
     const d = dist(u, o);
     if (def.side === 'enemy') return o.team !== u.team && d >= 1 && d <= range;
-    return o.team === u.team && d <= range && (!def.heal || o.hp < o.max);
+    return o.team === u.team && d <= range && (!def.heal || o.hp < o.max) && (!def.morale || o.morale < o.mmax);
   });
 }
-const cmdTargets = u => targetsFor(u, { side: 'enemy', range: 1 });
+const cmdTargets = u => targetsFor(u, { side: 'enemy', range: rngOf(u) });
 function openCmd(u, ox, oy) { game.cmd = { u, ox, oy, mode: 'menu', list: null, action: null, targets: [] }; }
 function cmdItems() {
   const c = game.cmd, u = c.u;
@@ -548,16 +853,22 @@ function cmdBack() {                                     // 한 단계 뒤로 (E
 }
 function calcDamage(a, d) {
   const tdef = TERRAIN[MAP[d.y][d.x]].def;
-  return Math.max(1, Math.round((a.atk - d.def * 0.5) * (1 - tdef / 100) * (0.9 + Math.random() * 0.2)));
+  return Math.max(1, Math.round((a.atk * moraleMul(a) - d.def * 0.5) * (1 - tdef / 100) * (0.9 + Math.random() * 0.2)));
 }
-function popup(d, text_, color) {
+function popup(d, text_, color, dy = 0, delay = 0) {
   const { sx, sy } = iso(d.x, d.y);
-  game.fx.push({ x: sx, y: sy - lift(d.x, d.y) - 14, text: text_, color, t0: game.now });
+  game.fx.push({ x: sx, y: sy - lift(d.x, d.y) - 14 + dy, text: text_, color, t0: game.now + delay });
 }
 function applyDamage(d, dmg) {
   d.hp = Math.max(0, d.hp - dmg);
+  d.morale = Math.max(0, d.morale - MORALE_LOSS);          // 공격받으면 사기 하락
   popup(d, `-${dmg}`, d.team === 'ally' ? '#ff9a9a' : '#ffe9a0');
   if (d.hp <= 0) units.splice(units.indexOf(d), 1);
+}
+function applyMorale(d, amount) {
+  const gain = Math.min(amount, d.mmax - d.morale);
+  d.morale += gain;
+  popup(d, `사기+${gain}`, '#8ac8ff');
 }
 function applyHeal(d, amount) {
   const gain = Math.min(amount, d.max - d.hp);
@@ -566,20 +877,26 @@ function applyHeal(d, amount) {
 }
 const hit = (a, d) => applyDamage(d, calcDamage(a, d));
 function doAttack(a, d) {
+  if (a.spr !== undefined) a.face = faceOf(d.x - a.x, d.y - a.y);        // 서로 마주 보기
+  if (d.spr !== undefined) d.face = faceOf(a.x - d.x, a.y - d.y);
   hit(a, d);
-  if (d.hp > 0 && dist(a, d) === 1) hit(d, a);           // 살아있으면 반격
+  const xp = attackExp(a, d);
+  if (d.hp > 0 && dist(a, d) <= rngOf(d) && canCounter(d)) hit(d, a);   // 살아있고 반격 가능한 병종이면 반격
+  gainExp(a, xp);
   if (a.hp > 0) finishCmd(); else { game.cmd = null; deselect(); }
 }
 function doSkill(c, target) {                            // 책략/도구 사용 (반격 없음)
   const { def, kind } = c.action, u = c.u;
   if (kind === 'tactic') u.mp -= def.mp; else game.items[def.id]--;
-  if (def.heal) applyHeal(target, def.heal);
-  else applyDamage(target, def.dmg || Math.max(1, Math.round((u.atk * def.power + 6) * (0.9 + Math.random() * 0.2))));
+  if (def.morale) applyMorale(target, def.morale);
+  else if (def.heal) applyHeal(target, def.heal);
+  else applyDamage(target, def.dmg || Math.max(1, Math.round((u.atk * moraleMul(u) * def.power + 6) * (0.9 + Math.random() * 0.2))));
+  gainExp(u, (def.heal || def.morale) ? (kind === 'tactic' ? 10 : 4) : attackExp(u, target));
   finishCmd();
 }
 function cmdPress(id) {
   const c = game.cmd;
-  if (id === 'attack') { c.action = { kind: 'attack', def: { side: 'enemy' }, name: '공격', desc: '인접한 적을 공격' }; c.targets = cmdTargets(c.u); c.mode = 'target'; }
+  if (id === 'attack') { c.action = { kind: 'attack', def: { side: 'enemy' }, name: '공격', desc: rngOf(c.u) > 1 ? `사거리 ${rngOf(c.u)}칸 안의 적을 공격` : '인접한 적을 공격' }; c.targets = cmdTargets(c.u); c.mode = 'target'; }
   else if (id === 'tactic' || id === 'item') { c.list = id; c.mode = 'list'; }
   else if (id === 'wait') finishCmd();
   else if (id === 'cancel') cancelCmd();
@@ -618,21 +935,11 @@ function cmdTap(px, py) {                                // 맵을 짧게 탭: �
   if (!target) { cmdBack(); return; }
   if (c.action.kind === 'attack') doAttack(c.u, target); else doSkill(c, target);
 }
-function drawCmdTargets(t) {                             // 월드 위: 대상 칸 표시 (적=빨강, 아군=초록)
-  if (!cmdActive() || game.cmd.mode !== 'target') return;
-  const pulse = 0.4 + 0.15 * Math.sin(t / 150);
-  const ally = game.cmd.action.def.side === 'ally';
-  for (const o of game.cmd.targets) {
-    const { sx, sy } = iso(o.x, o.y);
-    diamond(sx, sy - lift(o.x, o.y),
-      ally ? `rgba(60,220,110,${pulse})` : `rgba(255,60,60,${pulse})`,
-      ally ? 'rgba(170,255,200,0.95)' : 'rgba(255,170,170,0.95)');
-  }
-}
 function drawFx(t) {                                     // 월드 위: 떠오르는 데미지/회복
   game.fx = game.fx.filter(f => t - f.t0 < 1000);
   for (const f of game.fx) {
     const e = (t - f.t0) / 1000;
+    if (e < 0) continue;                                 // 지연 중
     ctx.globalAlpha = 1 - e * e;
     text(f.text, f.x, f.y - e * 22, 18, f.color, 'center');
   }
@@ -681,7 +988,7 @@ const ORIENT_MODES = [
 const settings = { follow: 'off', orient: 'auto' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('srpgSettings') || '{}')); } catch (e) {}
 const saveSettings = () => { try { localStorage.setItem('srpgSettings', JSON.stringify(settings)); } catch (e) {} };
-const ui = { settingsOpen: false };
+const ui = { settingsOpen: false, infoPage: 0 };
 const SBTN = { x: 556, y: 8, w: 78, h: 28 };                       // 설정 버튼
 const SPANEL = { x: 100, y: 52, w: 440, h: 292 };                  // 설정 창
 const SFOLLOW = { x: 120, y: 118, w: 400, h: 34 };                 // 화면 이동 모드 버튼
@@ -718,7 +1025,7 @@ function settingsClick(px, py) {                                   // 설정 창
 }
 
 // ---------- 좌측 캐릭터 선택 메뉴 ----------
-const ROSTER = { x: 6, y: 50, w: 84, h: 48, gap: 6 };
+const ROSTER = { x: 6, y: 50, w: 84, h: 40, gap: 3 };
 const allies = () => units.filter(u => u.team === 'ally');
 const rosterRect = i => ({ x: ROSTER.x, y: ROSTER.y + i * (ROSTER.h + ROSTER.gap), w: ROSTER.w, h: ROSTER.h });
 function rosterHit(px, py) {
@@ -749,10 +1056,11 @@ function drawRoster() {
     ctx.strokeStyle = on ? '#ffe650' : (done ? '#5a5a6a' : '#e8c870'); ctx.lineWidth = 2;
     ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.globalAlpha = done ? 0.45 : 1;
-    if (u.hero) drawSprite(PORTRAIT_GUAN, PAL_COMMON, r.x + 22, r.y + r.h - 3, 2);
+    if (hasChar(u)) drawCharHead(u, r.x + 5, r.y + 7, 34);
+    else if (u.hero) drawSprite(PORTRAIT_GUAN, PAL_COMMON, r.x + 22, r.y + r.h - 3, 2);
     else drawSprite(SOLDIER, PAL_ALLY, r.x + 22, r.y + r.h - 6, 2);
     const n = allies().filter(a => !a.hero).indexOf(u) + 1;
-    text(u.hero ? u.name : `병사 ${n}`, r.x + 42, r.y + 12, 12, '#ffe9a0');
+    text(u.hero || u.spr !== undefined ? u.name : `병사 ${n}`, r.x + 42, r.y + 12, 12, '#ffe9a0');
     text(done ? '행동완료' : `Lv ${u.lv}`, r.x + 42, r.y + 27, 11, done ? '#9a9aaa' : '#c8c8ff', 'left', false);
     ctx.fillStyle = '#4a1a1a'; ctx.fillRect(r.x + 42, r.y + 36, 36, 5);
     ctx.fillStyle = '#3ac84a'; ctx.fillRect(r.x + 42, r.y + 36, Math.round(36 * u.hp / u.max), 5);
@@ -778,10 +1086,12 @@ cv.addEventListener('pointerdown', e => {
   if (ui.settingsOpen) { settingsClick(px, py); return; }
   if (inRect(SBTN, px, py)) { ui.settingsOpen = true; return; }
   if (gameOver()) { location.reload(); return; }          // 결과 화면: 탭하면 다시 시작
+  if (inRect(GBTN, px, py)) { ui.grid = !ui.grid; return; }
   if (game.phase !== 'player') { if (inZBtn(px, py)) toggleZoom(); return; }
   if (cmdActive() && cmdClick(px, py)) return;
   if (inBtn(px, py)) { if (!anyAnim()) endTurn(); return; }
   if (inZBtn(px, py)) { toggleZoom(); return; }
+  if (px >= INFO.x && px <= W - INFO.x && py >= INFO.y && py <= INFO.y + INFO.h) { ui.infoPage ^= 1; return; }   // 정보 패널 탭: 기본 <-> 능력치
   const ru = rosterHit(px, py);
   if (ru) { pickFromRoster(ru); return; }
   press = { px, py, lx: px, ly: py, moved: false, long: false, t0: performance.now() };
@@ -868,6 +1178,16 @@ function drawCursor(t) {
   ctx.lineWidth = 1;
 }
 
+function drawGridBtn() {
+  ctx.fillStyle = ui.grid ? '#3a3a10' : '#10243a'; ctx.fillRect(GBTN.x, GBTN.y, GBTN.w, GBTN.h);
+  ctx.strokeStyle = ui.grid ? '#ffe650' : '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(GBTN.x + 1, GBTN.y + 1, GBTN.w - 2, GBTN.h - 2);
+  text(ui.grid ? '격자 끄기' : '격자 켜기', GBTN.x + GBTN.w / 2, GBTN.y + GBTN.h / 2, 14, ui.grid ? '#fff2a0' : '#cfeaff', 'center');
+}
+function drawGridCell(x, y) {                           // 칸 테두리 + 좌표(확대했을 때만)
+  const { sx, sy } = iso(x, y), top = sy - lift(x, y);
+  diamond(sx, top, null, 'rgba(255,255,255,0.7)');
+  if (cam.z >= 1) text(x + ',' + y, sx, top + TH / 2, 9, '#ffff80', 'center');
+}
 function drawZoomBtn() {
   ctx.fillStyle = '#10243a'; ctx.fillRect(ZBTN.x, ZBTN.y, ZBTN.w, ZBTN.h);
   ctx.strokeStyle = '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(ZBTN.x + 1, ZBTN.y + 1, ZBTN.w - 2, ZBTN.h - 2);
@@ -899,6 +1219,24 @@ function hpBar(x, y, w, hp, max) {
 }
 function unitAt(x, y) { return units.find(u => u.x === x && u.y === y); }
 
+function drawToast() {                                   // 레벨업/군량 알림 (한 번에 하나씩)
+  if (!game.toast && game.toasts.length) game.toast = { msg: game.toasts.shift(), t0: game.now };
+  if (!game.toast) return;
+  const e = game.now - game.toast.t0;
+  if (e > 2800) { game.toast = null; return; }
+  ctx.globalAlpha = e > 2400 ? (2800 - e) / 400 : 1;
+  const w = Math.min(W - 40, 440);
+  panel(W / 2 - w / 2, 90, w, 34); text(game.toast.msg, W / 2, 107, 13, '#ffe9a0', 'center');
+  ctx.globalAlpha = 1;
+}
+function attrRow(label, x, y, v, col) {                  // 능력치 한 줄: 이름 + 바 + 숫자
+  text(label, x, y, 13, '#c8c8ff');
+  ctx.fillStyle = '#000'; ctx.fillRect(x + 31, y - 5, 46, 10);
+  ctx.fillStyle = '#2a2a4a'; ctx.fillRect(x + 32, y - 4, 44, 8);
+  ctx.fillStyle = col; ctx.fillRect(x + 32, y - 4, Math.round(44 * Math.min(v, 100) / 100), 8);
+  text(String(v), x + 82, y, 12, '#ffffff');
+}
+const INFO = { x: 6, y: 372, h: 102 };                   // 하단 정보 패널 (탭하면 기본/능력치 전환)
 function drawBanner() {                                  // 적 턴 / 승리 / 패배 안내
   if (game.phase === 'player') return;
   const over = gameOver(), cx = W / 2;
@@ -932,21 +1270,49 @@ function drawUI() {
   // 초상화
   ctx.fillStyle = '#0a0a20'; ctx.fillRect(16, 382, 82, 82);
   ctx.strokeStyle = '#e8c870'; ctx.strokeRect(16.5, 382.5, 81, 81);
-  if (u.hero) drawSprite(PORTRAIT_GUAN, PAL_COMMON, 57, 462, 5);
+  if (hasChar(u)) drawCharHead(u, 17, 383, 80);
+  else if (u.hero) drawSprite(PORTRAIT_GUAN, PAL_COMMON, 57, 462, 5);
   else drawSprite(SOLDIER, u.team === 'ally' ? PAL_ALLY : PAL_ENEMY, 57, 456, 4);
 
-  // 이름/Lv/HP
-  text(u.name, 112, 394, 18, u.team === 'ally' ? '#9af0a0' : '#ff9a9a');
-  text(`${u.cls}  Lv ${u.lv}`, 112, 416, 14, '#ffe9a0');
-  if (u.maxMp) text(`MP ${u.mp}/${u.maxMp}`, 214, 416, 13, '#8ac8ff');
-  text('HP', 112, 438, 13, '#ffffff');
-  hpBar(134, 434, 130, u.hp, u.max);
-  text(`${u.hp} / ${u.max}`, 272, 438, 13, '#ffffff');
+  // 경험치 바 (초상화 아래)
+  ctx.fillStyle = '#000'; ctx.fillRect(16, 467, 82, 5);
+  ctx.fillStyle = '#3a2a10'; ctx.fillRect(17, 468, 80, 3);
+  if (u.team === 'ally') { ctx.fillStyle = '#ffd070'; ctx.fillRect(17, 468, Math.round(80 * u.exp / 100), 3); }
+  text(ui.infoPage ? '탭: 기본' : '탭: 능력치', W - 16, 380, 11, '#7a7aa0', 'right', false);
 
-  // 스탯
-  text('공격', 330, 394, 14, '#c8c8ff'); text(String(u.atk), 392, 394, 14, '#fff', 'right');
-  text('방어', 330, 416, 14, '#c8c8ff'); text(String(u.def), 392, 416, 14, '#fff', 'right');
-  text('이동', 330, 438, 14, '#c8c8ff'); text(String(u.mov), 392, 438, 14, '#fff', 'right');
+  if (ui.infoPage === 0) {
+    // 이름/Lv/HP/사기
+    text(u.name, 112, 394, 18, u.team === 'ally' ? '#9af0a0' : '#ff9a9a');
+    text(`${u.cls}  Lv ${u.lv}`, 112, 416, 14, '#ffe9a0');
+    if (u.maxMp) text(`MP ${u.mp}/${u.maxMp}`, 214, 416, 13, '#8ac8ff');
+    text('HP', 112, 438, 13, '#ffffff');
+    hpBar(134, 434, 130, u.hp, u.max);
+    text(`${u.hp} / ${u.max}`, 272, 438, 13, '#ffffff');
+    text('사기', 112, 460, 13, '#ffffff');
+    ctx.fillStyle = '#000'; ctx.fillRect(133, 455, 132, 10);
+    ctx.fillStyle = '#1a2a4a'; ctx.fillRect(134, 456, 130, 8);
+    ctx.fillStyle = '#6ab0ff'; ctx.fillRect(134, 456, Math.round(130 * u.morale / u.mmax), 8);
+    text(`${u.morale} / ${u.mmax}`, 272, 460, 13, '#ffffff');
+    // 스탯
+    const eff = Math.round(u.atk * moraleMul(u));                        // 사기 반영 공격력
+    text('공격', 330, 394, 14, '#c8c8ff'); text(String(eff), 392, 394, 14, eff < u.atk ? '#ffb070' : '#fff', 'right');
+    text('방어', 330, 416, 14, '#c8c8ff'); text(String(u.def), 392, 416, 14, '#fff', 'right');
+    text('이동', 330, 438, 14, '#c8c8ff'); text(String(u.mov), 392, 438, 14, '#fff', 'right');
+    text('반격', 330, 460, 14, '#c8c8ff'); text(canCounter(u) ? '있음' : '없음', 392, 460, 14, canCounter(u) ? '#9af0a0' : '#9a9aaa', 'right');
+  } else {
+    // 능력치 (지력/통솔/무력/정치/매력) + 경험치 + 성장 규칙
+    text(u.name, 112, 394, 16, u.team === 'ally' ? '#9af0a0' : '#ff9a9a');
+    text(`Lv ${u.lv}`, 232, 394, 14, '#ffe9a0');
+    attrRow('지력', 112, 416, u.int, '#6ab0ff'); attrRow('통솔', 112, 438, u.lead, '#ffd070'); attrRow('무력', 112, 460, u.war, '#ff7a7a');
+    attrRow('정치', 222, 416, u.pol, '#7ae08a'); attrRow('매력', 222, 438, u.cha, '#ff9ad0');
+    text('EXP', 222, 460, 13, '#c8c8ff');
+    ctx.fillStyle = '#000'; ctx.fillRect(253, 455, 46, 10);
+    ctx.fillStyle = '#3a2a10'; ctx.fillRect(254, 456, 44, 8);
+    if (u.team === 'ally') { ctx.fillStyle = '#ffd070'; ctx.fillRect(254, 456, Math.round(44 * u.exp / 100), 8); }
+    text(u.team === 'ally' ? `${u.exp}` : '-', 304, 460, 12, '#ffffff');
+    ['공격=무력+통솔', '방어=통솔+지력', '이동=통솔+매력', '사기=매력', '군량=정치'].forEach((t, i) =>
+      text(t, 338, 392 + i * 17, 11, '#a8a8d8', 'left', false));
+  }
 
   // 지형/턴
   const T = TERRAIN[MAP[cursor.y][cursor.x]];
@@ -955,33 +1321,29 @@ function drawUI() {
   text('지형', TX + 16, 394, 14, '#c8c8ff'); text(T.name, TX + 100, 394, 14, '#fff');
   text('방어보정', TX + 16, 416, 14, '#c8c8ff'); text(`+${T.def}%`, TX + 100, 416, 14, '#fff');
   text('턴', TX + 16, 438, 14, '#c8c8ff'); text(`${game.turn} / ${MAX_TURN}  ${game.phase === 'enemy' ? '적군' : '아군'}`, TX + 100, 438, 14, game.phase === 'enemy' ? '#ff9a9a' : '#9af0a0');
-  text('좌표', TX + 16, 460, 14, '#c8c8ff'); text(`(${cursor.x}, ${cursor.y})`, TX + 100, 460, 14, '#fff');
+  const need = units.filter(q => q.team === 'ally').reduce((n, q) => n + ration(q), 0);
+  text('군량', TX + 16, 460, 14, '#c8c8ff'); text(`${game.food} (-${need}/턴)`, TX + 100, 460, 14, game.food < need * 3 ? '#ff9a9a' : '#fff');
 }
 
 // ---------- 메인 렌더 ----------
 function render(t) {
   game.now = t;
   checkEnd();
+  autoEndTurn();
   updateCam();
   ctx.fillStyle = '#0d0d22'; ctx.fillRect(0, 0, W, 480);
   ctx.save();                                            // 월드(맵) 영역만 확대
   ctx.beginPath(); ctx.rect(0, 0, W, MAPH); ctx.clip();
   ctx.translate(VCX, VCY); ctx.scale(cam.z, cam.z); ctx.translate(-cam.cx, -cam.cy);
   // 뒤에서 앞으로(x+y 순) 그려 겹침 정렬
-  for (let d = 0; d <= (N - 1) * 2; d++) {
+  for (let d = 0; d <= (N - 1) * 2; d++) {                // 뒤에서 앞으로: 타일 -> 표시 -> 나무(코드 그림) -> 유닛
     for (let x = 0; x < N; x++) {
       const y = d - x;
       if (y < 0 || y >= N) continue;
       drawTile(x, y);
-    }
-  }
-  drawHighlights(t);
-  drawCmdTargets(t);
-  for (let d = 0; d <= (N - 1) * 2; d++) {
-    for (let x = 0; x < N; x++) {
-      const y = d - x;
-      if (y < 0 || y >= N) continue;
-      if (MAP[y][x] === 'F') drawTree(x, y);
+      drawMarks(x, y, t);
+      if (ui.grid) drawGridCell(x, y);
+      if (MAP[y][x] === 'F' && !TILE_IMG.forest) drawTree(x, y);
       const u = unitAt(x, y);
       if (u && !u.anim) drawUnit(u);
     }
@@ -994,7 +1356,9 @@ function render(t) {
   drawRoster();
   drawCmdMenu();
   drawZoomBtn();
+  drawGridBtn();
   drawBanner();
+  drawToast();
   drawSettings();
   requestAnimationFrame(render);
 }
@@ -1010,7 +1374,7 @@ function layout() {
     ctx.imageSmoothingEnabled = false;                   // 캔버스 크기를 바꾸면 초기화되므로 다시 설정
     OX = VCX = MCX = W / 2;
     FZ = Math.min(1, (W - 200) / (N * TW), (MAPH - 60) / (MAP_Y1 - MAP_Y0));   // 맵 전체가 들어오는 배율
-    BTN.x = W - 100; ZBTN.x = W - 200; CM.x = W - 120; CM_BACK.x = CM.x + 6; SBTN.x = W - 84;
+    BTN.x = W - 100; ZBTN.x = W - 200; GBTN.x = W - 284; CM.x = W - 120; CM_BACK.x = CM.x + 6; SBTN.x = W - 84;
     SPANEL.x = W / 2 - 220; SFOLLOW.x = SORIENT.x = W / 2 - 200; SCLOSE.x = W / 2 - 50;
     zlv = 0;
     Object.assign(cam, { z: FZ, tz: FZ, cx: MCX, cy: MCY, wx: MCX, wy: MCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY });
