@@ -44,16 +44,22 @@ const TERRAIN = {
   H: { name: '언덕', def: 15, top: ['#7da24a', '#8db556', '#6a8d3e'] },
 };
 const MAP = [
-  'FFGGGGGGWW',
-  'FGGGDDGGWW',
-  'GGGDDGGHHW',
-  'GGDDGGGHGG',
-  'GDDGGFGGGG',
-  'GDGGFFGGDG',
-  'DDGGGFGGDD',
-  'DGGGGGGDDG',
-  'GGGHGGDDGG',
-  'GGHHGGDGGG',
+  'FFGGGGGGGGGGWWWW',
+  'FGGGGGDDDGGGGWWW',
+  'GGGGDDDGGGHHGGWW',
+  'GGGDDGGGGHHHGGGW',
+  'GGDDGGFFGGHGGGGG',
+  'GDDGGGFFFGGGGDDG',
+  'DDGGGGGFGGGGDDGG',
+  'GGWWWWWWWWDDGGGG',
+  'GGGGGGWWWWDDGGGG',
+  'GGHHGGGGGGDDGGFF',
+  'GHHHGGFFGGGDGGFF',
+  'GGHGGFFFGGGDGGGG',
+  'GGGGGGFGGGDDGGGG',
+  'DDGGGGGGGDDGGGGG',
+  'GDDDGGGGDDGGGHHG',
+  'GGGDDDDDDGGGGHHG',
 ];
 const N = MAP.length;
 
@@ -138,16 +144,19 @@ function drawSprite(rows, pal, x, y, scale) {   // (x,y) = 발 중앙 하단
 
 // ---------- 유닛 ----------
 const units = [
-  { name:'관우',   team:'ally',  hero:true, x:3, y:6, lv:12, hp:148, max:170, atk:34, def:22, mov:5, cls:'장수', mp:20, maxMp:20, tactics:['fire', 'heal'] },
-  { name:'아군 병사', team:'ally',  x:2, y:7, lv:5, hp:52, max:60, atk:14, def:10, mov:4, cls:'보병' },
-  { name:'아군 병사', team:'ally',  x:4, y:7, lv:5, hp:60, max:60, atk:14, def:10, mov:4, cls:'보병' },
-  { name:'아군 병사', team:'ally',  x:3, y:8, lv:4, hp:48, max:55, atk:13, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:5, y:2, lv:5, hp:58, max:60, atk:15, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:6, y:3, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:4, y:2, lv:4, hp:44, max:55, atk:14, def:8,  mov:4, cls:'보병' },
-  { name:'적 병사',  team:'enemy', x:6, y:5, lv:6, hp:70, max:70, atk:16, def:11, mov:4, cls:'보병' },
+  { name:'관우',   team:'ally',  hero:true, x:7, y:12, lv:12, hp:148, max:170, atk:34, def:22, mov:5, cls:'장수', mp:20, maxMp:20, tactics:['fire', 'heal'] },
+  { name:'아군 병사', team:'ally',  x:6, y:13, lv:5, hp:52, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:8, y:13, lv:5, hp:60, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:7, y:14, lv:4, hp:48, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:5, y:12, lv:4, hp:50, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:8, y:2, lv:5, hp:58, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:9, y:3, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:7, y:3, lv:4, hp:44, max:55, atk:14, def:8,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:4, lv:6, hp:70, max:70, atk:16, def:11, mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:8, y:4, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:11, y:5, lv:5, hp:56, max:60, atk:15, def:10, mov:4, cls:'보병' },
 ];
-const cursor = { x: 3, y: 6 };
+const cursor = { x: 7, y: 12 };
 
 // ---------- 2단계: 게임 상태 / 이동 범위 ----------
 const MAX_TURN = 15;
@@ -215,12 +224,29 @@ function endTurn() {                                     // 아군 턴 종료 ->
   if (game.cmd || game.phase !== 'player' || anyAnim()) return;
   deselect();
   game.phase = 'enemy';
-  zoomOut(VCX, VCY);                                     // 적 움직임이 다 보이게 전체 맵으로
+  setZoom(0, VCX, VCY);                                  // 적 움직임이 다 보이게 전체 맵으로
   setTimeout(enemyTurn, 500);
 }
 // ---------- 적 턴 AI ----------
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const gameOver = () => game.phase === 'won' || game.phase === 'lost';
+function allyDistMap(foes) {                             // 아군들로부터 각 칸까지의 걸어서 거리 (강 제외)
+  const best = new Map(), queue = [];
+  for (const f of foes) { best.set(key(f.x, f.y), 0); queue.push({ x: f.x, y: f.y, c: 0 }); }
+  while (queue.length) {
+    queue.sort((a, b) => a.c - b.c);
+    const c = queue.shift();
+    if (c.c > best.get(key(c.x, c.y))) continue;
+    for (const [dx, dy] of DIRS) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N || MAP[ny][nx] === 'W') continue;
+      const cost = c.c + COST[MAP[ny][nx]], old = best.get(key(nx, ny));
+      if (old !== undefined && old <= cost) continue;
+      best.set(key(nx, ny), cost); queue.push({ x: nx, y: ny, c: cost });
+    }
+  }
+  return best;
+}
 function pickEnemyMove(e) {                              // 이동 칸 + 공격 대상 결정
   const reach = reachable(e), foes = units.filter(u => u.team === 'ally');
   let best = null;
@@ -233,9 +259,10 @@ function pickEnemyMove(e) {                              // 이동 칸 + 공격 
     }
   }
   if (best) return best;
-  let near = null;                                       // 2순위: 가장 가까운 아군 쪽으로 접근
+  let near = null;                                       // 2순위: 가장 가까운 아군 쪽으로 접근 (강을 돌아가는 길 기준)
+  const dm = allyDistMap(foes);
   for (const n of reach.values()) {
-    const d = Math.min(...foes.map(f => dist(n, f)));
+    const d = dm.get(key(n.x, n.y)) ?? 999;
     if (!near || d < near.d || (d === near.d && n.cost < near.node.cost)) near = { node: n, d };
   }
   return near && { node: near.node, target: null };
@@ -410,29 +437,31 @@ function tileAt(px, py) {                        // 화면 좌표 -> 타일 (앞
 const inBtn = (px, py) => px >= BTN.x && px <= BTN.x + BTN.w && py >= BTN.y && py <= BTN.y + BTN.h;
 
 // ---------- 카메라 (롱프레스 확대 / 드래그 이동) ----------
-let VCX = 320;
-const VCY = 190, ZOOM_IN = 3.5, MAPH = 368;   // 확대 기준 화면 중심, 맵 영역 높이
-// 앵커 방식: 월드 좌표 (wx,wy)가 화면 위치 (ax,ay)에 항상 고정된 채로 확대/축소
+let VCX = 320, MCX = 320;                                  // 맵 영역 화면 중심 / 맵 중심(월드)
+const VCY = 205, MAPH = 368;
+const MAP_Y0 = OY - LIFT - 14, MAP_Y1 = OY + N * TH + 6, MCY = (MAP_Y0 + MAP_Y1) / 2;   // 맵의 세로 범위(월드)
+const ZOOM_LV = [null, 2.0, 3.5];                          // 0 = 전체(화면에 맞춤), 1 = 1단 확대, 2 = 2단 확대
+let FZ = 1;                                                // 전체 보기 배율 (layout에서 계산)
+let zlv = 0;                                               // 현재 확대 단계
+const ZNAME = ['전체', '1단 확대', '2단 확대'];
 const cam = { z: 1, tz: 1, cx: VCX, cy: VCY, wx: VCX, wy: VCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY };
-const ZBTN = { x: 440, y: 338, w: 88, h: 28 };           // 확대/축소 버튼
+const ZBTN = { x: 440, y: 338, w: 88, h: 28 };           // 확대 단계 버튼
 const inZBtn = (px, py) => px >= ZBTN.x && px <= ZBTN.x + ZBTN.w && py >= ZBTN.y && py <= ZBTN.y + ZBTN.h;
 const toWorld = (px, py) => ({ px: (px - VCX) / cam.z + cam.cx, py: (py - VCY) / cam.z + cam.cy });
 const toScreen = (wx, wy) => ({ px: (wx - cam.cx) * cam.z + VCX, py: (wy - cam.cy) * cam.z + VCY });
-function zoomAt(sx, sy) {                                // 누른 지점을 고정한 채 확대
-  const w = toWorld(sx, sy);
-  Object.assign(cam, { wx: w.px, wy: w.py, ax: sx, ay: sy, tax: sx, tay: sy, tz: ZOOM_IN });
-}
-function zoomOut(sx, sy) {                               // 누른 지점을 고정한 채 축소 (끝나면 전체 맵 위치로 정렬)
-  const w = toWorld(sx, sy);
-  Object.assign(cam, { wx: w.px, wy: w.py, ax: sx, ay: sy, tax: w.px, tay: w.py, tz: 1 });
+function setZoom(lv, sx, sy) {                           // 누른 지점(sx,sy)을 고정한 채 lv단계로 (0이면 끝에 전체 맵 위치로 정렬)
+  const w = toWorld(sx, sy), z = lv === 0 ? FZ : ZOOM_LV[lv];
+  zlv = lv;
+  Object.assign(cam, { wx: w.px, wy: w.py, ax: sx, ay: sy, tz: z,
+    tax: lv === 0 ? VCX + (w.px - MCX) * z : sx, tay: lv === 0 ? VCY + (w.py - MCY) * z : sy });
 }
 function focusScreen() {                                 // 선택 유닛(없으면 커서)의 현재 화면 위치
   const f = game.sel || cursor, { sx, sy } = iso(f.x, f.y);
   return toScreen(sx, sy - lift(f.x, f.y) + TH / 2);
 }
-function toggleZoom() {                                  // 버튼: 선택 유닛 자리에서 확대/축소
+function toggleZoom() {                                  // 버튼: 전체 -> 1단 -> 2단 -> 전체 (선택 유닛 자리 기준)
   const f = focusScreen();
-  if (cam.tz > 1) zoomOut(f.px, f.py); else zoomAt(f.px, f.py);
+  setZoom((zlv + 1) % 3, f.px, f.py);
 }
 function updateCam() {
   const k = 0.2;
@@ -441,10 +470,12 @@ function updateCam() {
   if (Math.abs(cam.tz - cam.z) < 0.003) { cam.z = cam.tz; cam.ax = cam.tax; cam.ay = cam.tay; }
   cam.cx = cam.wx - (cam.ax - VCX) / cam.z;
   cam.cy = cam.wy - (cam.ay - VCY) / cam.z;
-  if (cam.z > 1.01) {                                    // 맵 밖으로 너무 나가지 않게 (앵커도 같이 보정)
-    const cx = Math.max(VCX - 230, Math.min(VCX + 290, cam.cx)), cy = Math.max(70, Math.min(340, cam.cy));
-    cam.wx += cx - cam.cx; cam.wy += cy - cam.cy; cam.cx = cx; cam.cy = cy;
-  }
+  const z = cam.z, x0 = MCX - N * TW / 2 - 100 / z, x1 = MCX + N * TW / 2 + 100 / z;   // 맵 밖으로 너무 나가지 않게 (앵커도 같이 보정)
+  const y0 = MAP_Y0 - 30 / z, y1 = MAP_Y1 + 30 / z;
+  const lx = x0 + VCX / z, hx = x1 - (W - VCX) / z, ly = y0 + VCY / z, hy = y1 - (MAPH - VCY) / z;
+  const cx = lx > hx ? MCX : Math.max(lx, Math.min(hx, cam.cx));
+  const cy = ly > hy ? MCY : Math.max(ly, Math.min(hy, cam.cy));
+  cam.wx += cx - cam.cx; cam.wy += cy - cam.cy; cam.cx = cx; cam.cy = cy;
 }
 
 // ---------- 책략 / 도구 데이터 ----------
@@ -702,7 +733,7 @@ function pickFromRoster(u) {                             // 메뉴에서 캐릭�
   if (anyAnim() || game.cmd || game.phase !== 'player') return;
   cursor.x = u.x; cursor.y = u.y;
   const { sx, sy } = iso(u.x, u.y);
-  if (cam.tz > 1 && settings.follow !== 'off') {          // 설정에 따라 그 캐릭터 쪽으로 이동
+  if (zlv > 0 && settings.follow !== 'off') {          // 설정에 따라 그 캐릭터 쪽으로 이동
     const wx = sx, wy = sy - lift(u.x, u.y) + TH / 2, sp = toScreen(wx, wy);
     const outside = sp.px < 100 || sp.px > W - 20 || sp.py < 50 || sp.py > 350;
     if (settings.follow === 'center' || outside) Object.assign(cam, { wx, wy, tax: VCX, tay: VCY });
@@ -757,7 +788,7 @@ cv.addEventListener('pointerdown', e => {
   press.timer = setTimeout(() => {                       // 꾹 누르기: 확대/축소
     if (!press || press.moved) return;
     press.long = true;
-    if (cam.tz > 1) zoomOut(press.px, press.py); else zoomAt(press.px, press.py);
+    if (zlv === 2) setZoom(0, press.px, press.py); else setZoom(2, press.px, press.py);   // 꾹 누르기: 2단 확대 (2단이면 전체로)
     if (navigator.vibrate) navigator.vibrate(15);
   }, LONG_MS);
 });
@@ -771,7 +802,7 @@ cv.addEventListener('pointermove', e => {
   if (!press.moved && Math.hypot(px - press.px, py - press.py) > 8) {
     press.moved = true; clearTimeout(press.timer);
   }
-  if (press.moved && cam.tz > 1) {                       // 확대 중 드래그 = 화면 이동
+  if (press.moved && zlv > 0) {                       // 확대 중 드래그 = 화면 이동
     cam.wx -= (px - press.lx) / cam.z; cam.wy -= (py - press.ly) / cam.z;
   }
   press.lx = px; press.ly = py;
@@ -840,7 +871,7 @@ function drawCursor(t) {
 function drawZoomBtn() {
   ctx.fillStyle = '#10243a'; ctx.fillRect(ZBTN.x, ZBTN.y, ZBTN.w, ZBTN.h);
   ctx.strokeStyle = '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(ZBTN.x + 1, ZBTN.y + 1, ZBTN.w - 2, ZBTN.h - 2);
-  text(cam.tz > 1 ? '축소' : '확대', ZBTN.x + ZBTN.w / 2, ZBTN.y + ZBTN.h / 2, 14, '#cfeaff', 'center');
+  text(ZNAME[zlv], ZBTN.x + ZBTN.w / 2, ZBTN.y + ZBTN.h / 2, 14, '#cfeaff', 'center');
 }
 
 // ---------- UI ----------
@@ -889,7 +920,7 @@ function drawUI() {
                   : game.cmd.mode === 'list' ? '사용할 항목을 선택하세요 (회색: 사용 불가)'
                   : '오른쪽 메뉴에서 지시를 선택하세요')
       : game.sel ? '파란 칸: 이동  ·  빨간 칸: 공격 가능한 적  ·  Esc/우클릭: 취소'
-                : '왼쪽 메뉴/아군 탭: 선택  ·  꾹 누르기: 확대/축소  ·  확대 중 드래그: 이동',
+                : '왼쪽 메뉴/아군 탭: 선택  ·  꾹 누르기: 2단 확대/전체  ·  확대 중 드래그: 이동',
        12, 356, 12, '#cfd3ff', 'left', false);
   ctx.fillStyle = '#3a2a10'; ctx.fillRect(BTN.x, BTN.y, BTN.w, BTN.h);
   ctx.strokeStyle = '#e8c870'; ctx.lineWidth = 2; ctx.strokeRect(BTN.x + 1, BTN.y + 1, BTN.w - 2, BTN.h - 2);
@@ -974,14 +1005,17 @@ function layout() {
   rotDeg = (settings.orient !== 'auto' && portrait) ? (settings.orient === 'left' ? 90 : -90) : 0;
   const ew = rotDeg ? innerHeight : innerWidth, eh = rotDeg ? innerWidth : innerHeight;   // 돌린 뒤의 가로/세로
   const nw = Math.max(640, Math.min(1100, Math.round(480 * ew / eh / 2) * 2));            // 폰 비율에 맞춘 논리 폭
-  if (nw !== W || cv.width !== nw) {
+  if (nw !== W || cv.width !== nw || !layout.done) {
     W = nw; cv.width = W; cv.height = 480;
     ctx.imageSmoothingEnabled = false;                   // 캔버스 크기를 바꾸면 초기화되므로 다시 설정
-    OX = VCX = W / 2;
+    OX = VCX = MCX = W / 2;
+    FZ = Math.min(1, (W - 200) / (N * TW), (MAPH - 60) / (MAP_Y1 - MAP_Y0));   // 맵 전체가 들어오는 배율
     BTN.x = W - 100; ZBTN.x = W - 200; CM.x = W - 120; CM_BACK.x = CM.x + 6; SBTN.x = W - 84;
     SPANEL.x = W / 2 - 220; SFOLLOW.x = SORIENT.x = W / 2 - 200; SCLOSE.x = W / 2 - 50;
-    Object.assign(cam, { z: 1, tz: 1, cx: VCX, cy: VCY, wx: VCX, wy: VCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY });
+    zlv = 0;
+    Object.assign(cam, { z: FZ, tz: FZ, cx: MCX, cy: MCY, wx: MCX, wy: MCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY });
   }
+  layout.done = true;
   const sc = Math.min(ew / W, eh / 480);                 // 화면에 꽉 차게 확대
   cv.style.position = 'fixed'; cv.style.left = '50%'; cv.style.top = '50%';
   cv.style.width = (W * sc) + 'px'; cv.style.height = (480 * sc) + 'px';
