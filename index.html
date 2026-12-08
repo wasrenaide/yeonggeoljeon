@@ -256,12 +256,12 @@ units[4].name = '아군 보병'; units[4].sh = 1; units[4].spr = 0;   // 일반�
 const CLASS_STAT = {
   '보병':     { mov: 0,  rng: 1 },
   '기병':     { mov: 2,  rng: 1, atk: 3, def: -1 },              // 빠르고 공격이 셈
-  '궁병':     { mov: 0,  rng: 2, atk: -1, hp: -10 },             // 2칸 밖에서 쏨, 몸은 약함
+  '궁병':     { mov: 0,  rng: 2, rngMin: 2, atk: -1, hp: -10 },  // 2칸 거리에서만 쏨(바로 옆 적은 못 침, 근접 공격 없음), 몸은 약함
   '철갑기병': { mov: 1,  rng: 1, atk: 2, def: 6, hp: 15 },       // 단단한 돌격병
 };
 function setClass(u, cls) {
   const s = CLASS_STAT[cls];
-  u.cls = cls; u.rng = s.rng; u.mov += s.mov; u.atk += s.atk || 0; u.def += s.def || 0;
+  u.cls = cls; u.rng = s.rng; u.rngMin = s.rngMin || 1; u.mov += s.mov; u.atk += s.atk || 0; u.def += s.def || 0;
   u.max += s.hp || 0; u.hp += s.hp || 0;
 }
 // 아군 일반병 추가: 궁병 + 기병 (초록색 시트 = sh 1)
@@ -270,9 +270,10 @@ function setClass(u, cls) {
   const u = units[units.length - 1]; [u.x, u.y] = MAP_SETS[MAP_ID].extra[i];
   setClass(u, ['보병', '기병', '궁병', '철갑기병'][r]);
 });
+const ENEMY_SPR = [2, 2, 2, 2, 2, 2];                  // 테스트용: 적군 전부 궁병. 원래 구성(보병3 궁병1 기병1 철갑기병1)은 [0, 0, 0, 2, 1, 3]
 // 적군: 붉은색 일반병 시트. 보병 3 + 궁병 1 + 기병 1 + 철갑기병 1
 units.filter(u => u.team === 'enemy').forEach((u, i) => {
-  u.sh = 2; u.spr = [0, 0, 0, 2, 1, 3][i];
+  u.sh = 2; u.spr = ENEMY_SPR[i];
   const cls = ['보병', '기병', '궁병', '철갑기병'][u.spr];
   setClass(u, cls);
   if (cls !== '보병') u.name = '적 ' + cls;
@@ -327,6 +328,7 @@ function consumeFood() {                                 // 턴이 바뀔 때 �
 const CLASS_COUNTER = { '보병': false, '장수': true, '기병': true, '철갑기병': true, '궁병': false };
 const canCounter = u => CLASS_COUNTER[u.cls] ?? false;
 const rngOf = u => u.rng || 1;                            // 공격 사거리(칸)
+const minRngOf = u => u.rngMin || 1;                      // 최소 사거리 (궁병은 2: 바로 옆은 공격 못 함)
 const cursor = { x: MAP_SETS[MAP_ID].cursor[0], y: MAP_SETS[MAP_ID].cursor[1] };
 
 // ---------- 2단계: 게임 상태 / 이동 범위 ----------
@@ -371,7 +373,7 @@ function attackable(u, reach) {
   for (const n of reach.values()) {
     for (const o of units) {
       const d = Math.abs(o.x - n.x) + Math.abs(o.y - n.y);
-      if (o.team !== u.team && d >= 1 && d <= rngOf(u)) set.add(key(o.x, o.y));
+      if (o.team !== u.team && d >= minRngOf(u) && d <= rngOf(u)) set.add(key(o.x, o.y));
     }
   }
   return set;
@@ -395,6 +397,7 @@ function endTurn() {                                     // 아군 턴 종료 ->
   if (game.cmd || game.phase !== 'player' || anyAnim()) return;
   deselect();
   game.phase = 'enemy';
+  game.banner = { text: '적군 턴', color: '#ff9a9a', sub: `${game.turn}턴`, t0: game.now };
   game.saved = { zlv, cx: cam.cx, cy: cam.cy };          // 내가 보던 자리/배율 기억 (배율은 그대로 두고, 움직이는 적을 따라감)
   setTimeout(enemyTurn, 500);
 }
@@ -424,7 +427,7 @@ function pickEnemyMove(e) {                              // 이동 칸 + 공격 
   for (const n of reach.values()) {                      // 1순위: 공격 가능한 칸 (약한 적/관우 우선, 방어 지형 선호)
     for (const t of units) {
       const d = Math.abs(t.x - n.x) + Math.abs(t.y - n.y);
-      if (t.team === e.team || d < 1 || d > rngOf(e)) continue;
+      if (t.team === e.team || d < minRngOf(e) || d > rngOf(e)) continue;
       const score = (100 - t.hp) + (t.hero ? 30 : 0) + TERRAIN[MAP[n.y][n.x]].def - n.cost;
       if (!best || score > best.score) best = { node: n, target: t, score };
     }
@@ -453,9 +456,11 @@ async function enemyTurn() {
     }
     await wait(150);
     if (m.target && units.includes(m.target)) {
+      const snap = battleSnap(e, m.target);
       hit(e, m.target);
-      await wait(450);
       if (m.target.hp > 0 && canCounter(m.target) && dist(e, m.target) <= rngOf(m.target)) hit(m.target, e);   // 반격 (반격 가능한 병종만)
+      startBattle(snap);
+      while (game.battle) await wait(60);                 // 싸우는 장면이 끝날 때까지 기다림
     }
     await wait(350);
     checkEnd();
@@ -468,6 +473,7 @@ async function enemyTurn() {
   game.follow = null;
   restoreView();
   game.phase = 'player';
+  game.banner = { text: '아군 턴', color: '#8ac8ff', sub: `${game.turn}턴 / ${MAX_TURN}턴`, t0: game.now };
 }
 function restoreView() {                                 // 내 턴이 되면 보던 자리/배율로 부드럽게 복귀
   const v = game.saved; if (!v) return;
@@ -488,7 +494,7 @@ function checkEnd() {                                    // 승패 판정
   if (!units.some(u => u.team === 'enemy')) { game.phase = 'won'; game.why = '적군을 모두 물리쳤습니다'; }
   else if (!units.some(u => u.hero)) { game.phase = 'lost'; game.why = '관우가 쓰러졌습니다'; }
 }
-const anyAnim = () => units.some(u => u.anim);
+const anyAnim = () => !!game.battle || units.some(u => u.anim);
 // 애니메이션 중인 유닛의 현재 (소수) 좌표
 function unitPos(u) {
   if (!u.anim) return { fx: u.x, fy: u.y };
@@ -821,11 +827,11 @@ function targetsFor(u, def) {                            // 책략/도구/공격
   const range = def.range || 1;
   return units.filter(o => {
     const d = dist(u, o);
-    if (def.side === 'enemy') return o.team !== u.team && d >= 1 && d <= range;
+    if (def.side === 'enemy') return o.team !== u.team && d >= (def.min || 1) && d <= range;
     return o.team === u.team && d <= range && (!def.heal || o.hp < o.max) && (!def.morale || o.morale < o.mmax);
   });
 }
-const cmdTargets = u => targetsFor(u, { side: 'enemy', range: rngOf(u) });
+const cmdTargets = u => targetsFor(u, { side: 'enemy', range: rngOf(u), min: minRngOf(u) });
 function openCmd(u, ox, oy) { game.cmd = { u, ox, oy, mode: 'menu', list: null, action: null, targets: [] }; }
 function cmdItems() {
   const c = game.cmd, u = c.u;
@@ -895,9 +901,11 @@ const hit = (a, d) => applyDamage(d, calcDamage(a, d));
 function doAttack(a, d) {
   if (a.spr !== undefined) a.face = faceOf(d.x - a.x, d.y - a.y);        // 서로 마주 보기
   if (d.spr !== undefined) d.face = faceOf(a.x - d.x, a.y - d.y);
+  const snap = battleSnap(a, d);
   hit(a, d);
   const xp = attackExp(a, d);
   if (d.hp > 0 && dist(a, d) <= rngOf(d) && canCounter(d)) hit(d, a);   // 살아있고 반격 가능한 병종이면 반격
+  startBattle(snap);                                      // 싸우는 장면 (결과는 이미 계산됨, 장면은 그 결과를 보여줌)
   gainExp(a, xp);
   if (a.hp > 0) finishCmd(); else { game.cmd = null; deselect(); }
 }
@@ -912,7 +920,7 @@ function doSkill(c, target) {                            // 책략/도구 사용
 }
 function cmdPress(id) {
   const c = game.cmd;
-  if (id === 'attack') { c.action = { kind: 'attack', def: { side: 'enemy' }, name: '공격', desc: rngOf(c.u) > 1 ? `사거리 ${rngOf(c.u)}칸 안의 적을 공격` : '인접한 적을 공격' }; c.targets = cmdTargets(c.u); c.mode = 'target'; }
+  if (id === 'attack') { c.action = { kind: 'attack', def: { side: 'enemy' }, name: '공격', desc: rngOf(c.u) > 1 ? (minRngOf(c.u) > 1 ? `${minRngOf(c.u)}~${rngOf(c.u)}칸 거리의 적을 공격 (바로 옆은 못 침)` : `사거리 ${rngOf(c.u)}칸 안의 적을 공격`) : '인접한 적을 공격' }; c.targets = cmdTargets(c.u); c.mode = 'target'; }
   else if (id === 'tactic' || id === 'item') { c.list = id; c.mode = 'list'; }
   else if (id === 'wait') finishCmd();
   else if (id === 'cancel') cancelCmd();
@@ -1099,6 +1107,7 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
   const { px, py } = toCanvas(e);
+  if (game.battle) { game.battle = null; return; }        // 싸우는 장면은 탭하면 건너뜀
   if (ui.settingsOpen) { settingsClick(px, py); return; }
   if (inRect(SBTN, px, py)) { ui.settingsOpen = true; return; }
   if (gameOver()) { location.reload(); return; }          // 결과 화면: 탭하면 다시 시작
@@ -1254,9 +1263,24 @@ function attrRow(label, x, y, v, col) {                  // 능력치 한 줄: �
 }
 const INFO = { x: 6, y: 372, h: 102 };                   // 하단 정보 패널 (탭하면 기본/능력치 전환)
 function drawBanner() {                                  // 적 턴 / 승리 / 패배 안내
-  if (game.phase === 'player') return;
   const over = gameOver(), cx = W / 2;
-  if (!over) { panel(cx - 80, 52, 160, 30); text('적군 턴', cx, 67, 16, '#ff9a9a', 'center'); return; }
+  const bn = game.banner;
+  if (bn && !over) {                                     // 턴 안내: 화면 가운데에 크게 떴다가 서서히 사라짐
+    const age = game.now - bn.t0, DUR = 1500;
+    if (age >= DUR) game.banner = null;
+    else {
+      const a = Math.max(0, Math.min(1, age / 160, (DUR - age) / 450)), y = 170;
+      ctx.save(); ctx.globalAlpha = a;
+      const g = ctx.createLinearGradient(0, y - 50, 0, y + 50);
+      g.addColorStop(0, 'rgba(8,10,26,0)'); g.addColorStop(0.2, 'rgba(8,10,26,0.85)'); g.addColorStop(0.8, 'rgba(8,10,26,0.85)'); g.addColorStop(1, 'rgba(8,10,26,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, y - 50, W, 100);
+      ctx.fillStyle = bn.color; ctx.fillRect(0, y - 34, W, 2); ctx.fillRect(0, y + 32, W, 2);    // 위아래 가는 줄
+      text(bn.text, cx, y - 4, 52 + (1 - Math.min(1, age / 220)) * 14, bn.color, 'center');
+      if (bn.sub) text(bn.sub, cx, y + 24, 15, '#ffffff', 'center', false);
+      ctx.restore();
+    }
+  }
+  if (game.phase === 'player' || !over) return;
   ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, 480);
   panel(cx - 200, 150, 400, 150);
   text(game.phase === 'won' ? '승리!' : '패배...', cx, 195, 40, game.phase === 'won' ? '#ffe9a0' : '#ff9a9a', 'center');
@@ -1342,6 +1366,217 @@ function drawUI() {
 }
 
 // ---------- 메인 렌더 ----------
+
+// ---------- 싸우는 장면 ----------
+// 공격 결과(피해/반격)는 이미 계산된 뒤에, 그 결과를 클로즈업으로 보여주는 연출. 화면을 탭하면 건너뜀
+const BT = { shots: [260], fade: 280, pre: 380, walk: 320, walkR: 1150, hit: 200, tween: 380, back: 280, gap: 160 };   // pre: 둘이 마주 선 채 잠깐 멈춤 / walkR: 활은 화살이 다 날아갈 때까지      // 단계별 시간(ms)
+function battleSnap(a, d) {
+  return { a, d, aHp0: a.hp, dHp0: d.hp, dist: dist(a, d), terr: MAP[d.y][d.x] };
+}
+function arrowSpecs(ax0, dx0, GY) {                     // 화살 한 발 한 발의 출발/도착/시간 (장면 길이 계산과 그리기가 같이 씀)
+  const specs = [];
+    BT.shots.forEach((L, i) => {                              // 직접 쏘는 화살: 활 -> 상대 가슴
+      const R = k => rand(i, 11, k);
+      specs.push({ sx: ax0 + 78, ys: GY - 122, L, F: 360, ex: dx0 - 50 + (R(1) - 0.5) * 30, ey: GY - 110 + (R(2) - 0.5) * 30, arc: 22, col: 0 });
+    });
+    const NA = 10;
+    for (let i = 0; i < NA; i++) {                                   // 지원사격: 발마다 때/시간/높이/떨어지는 자리가 다름
+      const R = k => rand(i, 7, k);
+      specs.push({ sx: -70 - R(7) * 130, ys: GY - 250 + R(8) * 70, L: 30 + (i / (NA - 1)) * (BT.walkR - 30 - 640) + (R(1) - 0.5) * 50, F: 500 + R(2) * 140,
+        ex: dx0 + 25 + (R(3) - 0.5) * 130, ey: GY - 95 + (R(4) - 0.5) * 70, arc: 40 + R(5) * 90, col: (i + 1) % 2, behind: true });   // 캐릭터 뒤쪽에 떨어짐
+    }
+  return specs;
+}
+function startBattle(s) {
+  s.aHp1 = Math.max(0, s.a.hp); s.dHp1 = Math.max(0, s.d.hp);
+  s.ranged = rngOf(s.a) > 1 && s.dist > 1;
+  s.counter = s.aHp1 < s.aHp0;                            // 반격 맞았나
+  s.t0 = game.now;
+  if (s.ranged) s.impact = Math.min(...arrowSpecs(0, 0, 0).map(a => a.L + a.F));   // 첫 화살이 닿는 때 = 맞는 연출 시작
+  const walk = s.ranged ? s.impact : BT.walk;
+  const one = Math.max(walk + BT.hit + BT.tween + BT.back, s.ranged ? BT.walkR + 400 : 0) + BT.gap;   // 한 번 치는 데 걸리는 시간 (활은 나머지 화살이 다 닿고 효과가 끝날 때까지)
+  s.t1 = BT.fade + BT.pre;                                // 둘 다 나타나 마주 선 뒤에 첫 공격 시작
+  s.t2 = s.t1 + one;                                      // 반격 시작
+  s.end = (s.counter ? s.t2 + one : s.t2) + BT.fade;
+  game.battle = s;
+}
+// 전투용 동작 시트: 열 = 0 대기 / 1 공격 준비 / 2 공격 / 3 맞음, 오른쪽을 본 그림 (왼쪽 유닛은 좌우반전). 시트 번호는 맵 그림과 같음(0 영웅, 1 아군, 2 적군), 행도 같음
+// gy: 행마다 발(그림자 포함) 아래 끝 y. 그림 안에 그림자가 이미 있음
+const BSH = [
+  { src: 'assets/battle1.png', gy: [206, 213, 201, 213] },
+  { src: 'assets/battle2.png', gy: [188, 214, 190, 215], noArrowX: 203 },    // noArrowX: 궁병 쏜 자세에서 활 몸 부분이 끝나는 x (그 오른쪽은 화살)
+  { src: 'assets/battle3.png', gy: [210, 216, 195, 216], noArrowX: 199 },
+];
+BSH.forEach(s => { s.img = new Image(); s.img.onload = () => { s.ok = true; }; s.img.src = s.src; });
+const BSCALE = 1.15;
+// 화살 그림 시트 (256x128 칸, 4열 x 2행): 1행 = 날아가는 화살 4종 (오른쪽을 향함, 촉 끝 x≈215, 중심선 y=64), 2행 = 맞았을 때 효과 4프레임 (중심 128,64)
+const ARROW_SIZE = 0.6;                                  // 날아오는 화살 크기 (원본 칸 대비 배율. 이전 0.3)
+const ARW = { img: new Image(), ok: false };
+ARW.img.onload = () => { ARW.ok = true; }; ARW.img.src = 'assets/arrow.png';
+function battleSprite(u, x, groundY, pose, flip, alpha, flash) {   // 전투 동작 그림 한 장을 발이 (x, groundY)에 오게 그림
+  const B = BSH[u.sh || 0], r = u.spr, s = BSCALE;
+  if (!B.ok) return false;
+  ctx.save();
+  ctx.translate(x, groundY); if (flip) ctx.scale(-1, 1);
+  if (r === 2 && pose === 2 && B.noArrowX) {                  // 궁병 쏜 자세: 그림 속에 같이 그려진 날아가는 화살은 잘라냄 (화살은 코드로 날림)
+    ctx.beginPath(); ctx.rect(-144 * s, -B.gy[r] * s, B.noArrowX * s, 216 * s); ctx.clip();
+  }
+  ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(B.img, pose * 288, r * 216, 288, 216, -144 * s, -B.gy[r] * s, 288 * s, 216 * s);
+  if (flash > 0) {                                        // 맞는 순간 하얗게 번쩍 (그림 모양 그대로)
+    ctx.globalAlpha = alpha * flash;
+    ctx.drawImage(battleFlashCanvas(B.img, B.src, r, pose, s), -144 * s, -B.gy[r] * s);
+  }
+  ctx.restore();
+  return true;
+}
+function drawBattleSprite(u, x, groundY, face, alpha) {
+  const S = CH[u.sh || 0], r = u.spr, s = charScale(r) * 4;
+  if (!S.ok) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, groundY, 80 * s / 0.96, 14, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(S.img, face * 288, r * 216, 288, 216, x - 144 * s, groundY - S.foot[r][face] * s, 288 * s, 216 * s);
+  ctx.restore();
+}
+function drawBattleBg(terr) {                             // 지형에 따라 배경색을 바꾼 코드 배경 (그림이 생기면 교체)
+  const g = ctx.createLinearGradient(0, 0, 0, 300);
+  g.addColorStop(0, '#5f94cf'); g.addColorStop(1, '#cfe3f3');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, 480);
+  ctx.fillStyle = '#7d8fa6';                              // 먼 산
+  ctx.beginPath(); ctx.moveTo(0, 300);
+  for (let x = 0; x <= W; x += 40) ctx.lineTo(x, 255 - 30 * Math.abs(Math.sin(x * 0.011 + 1)) - 12 * Math.sin(x * 0.05));
+  ctx.lineTo(W, 300); ctx.closePath(); ctx.fill();
+  const ground = { D: ['#c4a068', '#9f7c49'], F: ['#3f8a33', '#2d6e26'], T: ['#4f9d3a', '#43882f'], Z: ['#6a9a3a', '#5a8a2e'],
+    W: ['#4a8ad8', '#2a5fa8'], K: ['#5a9ae8', '#3a7ac8'], B: ['#9a7a46', '#7a5a2e'], M: ['#8a8478', '#6a645a'], J: ['#8a8478', '#6a645a'] }[terr] || ['#5fb046', '#43882f'];
+  const gg = ctx.createLinearGradient(0, 300, 0, 480); gg.addColorStop(0, ground[0]); gg.addColorStop(1, ground[1]);
+  ctx.fillStyle = gg; ctx.fillRect(0, 300, W, 180);
+  if ('FTZ'.includes(terr)) {                             // 숲/수풀: 뒤쪽에 나무들
+    for (let i = 0; i < 14; i++) {
+      const x = 20 + i * (W / 13), y = 300 + (i % 3) * 6;
+      ctx.fillStyle = '#5a3a1e'; ctx.fillRect(x - 3, y - 14, 6, 16);
+      ['#2d6e26', '#38832f', '#47983a'].forEach((c, n) => {
+        ctx.fillStyle = c; ctx.beginPath();
+        ctx.moveTo(x, y - 70 - n * 4 + n * 18); ctx.lineTo(x + 28 - n * 4, y - 20 - n * 6 + n * 2); ctx.lineTo(x - 28 + n * 4, y - 20 - n * 6 + n * 2); ctx.closePath(); ctx.fill();
+      });
+    }
+  }
+}
+function battlePlate(u, x, hp0, hp, right) {              // 이름/체력 표시판
+  const w = 200, px = right ? x - w : x, py = 16;
+  ctx.fillStyle = 'rgba(10,14,30,0.82)'; ctx.fillRect(px, py, w, 52);
+  ctx.strokeStyle = u.team === 'ally' ? '#5aa0ff' : '#ff6a5a'; ctx.lineWidth = 2; ctx.strokeRect(px + 1, py + 1, w - 2, 50);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(`${u.name}  Lv ${u.lv}`, px + 10, py + 20);
+  ctx.fillStyle = '#4a1a1a'; ctx.fillRect(px + 10, py + 28, w - 20, 10);
+  const r = Math.max(0, hp) / u.max;
+  ctx.fillStyle = r > 0.5 ? '#3ac84a' : r > 0.25 ? '#e0c030' : '#d83a3a'; ctx.fillRect(px + 10, py + 28, (w - 20) * r, 10);
+  ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText(`${Math.round(Math.max(0, hp))} / ${u.max}`, px + w - 10, py + 48);
+}
+const easeOut = x => 1 - (1 - x) * (1 - x);
+function drawBattle() {
+  const s = game.battle; if (!s) return;
+  const t = game.now - s.t0;
+  if (t > s.end) { game.battle = null; return; }
+  const A = s.a, D = s.d, GY = 400;
+  const ax0 = W * (s.ranged ? 0.12 : 0.30), dx0 = W * 0.72;   // 공격자는 왼쪽, 방어자는 오른쪽에서 서로 마주 봄 (활은 더 멀리 떨어져 섬)
+  const LUNGE = Math.min(110, (dx0 - ax0) * 0.25);          // 앞으로 다가가는 거리
+  // 한 번 치는 동작: 앞으로 다가감 -> 맞음 -> 체력 줄어듦 -> 물러남
+  // 서 있는 자세는 열 1(오른쪽을 보는 자세)을 씀: 열 0은 정면/왼쪽을 보는 그림이 섞여 있어서 서로 마주 보지 않음
+  const phase = (t0, atk, ranged) => {
+    const q = t - t0, L = ranged ? 0 : LUNGE, WK = ranged ? s.impact : BT.walk, AFTER = ranged ? 2 : 1;   // 활은 다 쏜 뒤엔 빈 활 자세(2)
+    if (q < 0) return { off: 0, hitT: -1, pose: 1 };
+    if (q < WK) return { off: easeOut(q / WK) * L, hitT: -1, pose: ranged ? (q >= BT.shots[BT.shots.length - 1] || BT.shots.some(L0 => q >= L0 && q < L0 + 170) ? 2 : 1) : 1 };
+    const h = q - WK;
+    if (h < BT.hit + BT.tween) return { off: L, hitT: h, pose: 2 };
+    const b = h - BT.hit - BT.tween;
+    if (b < BT.back) return { off: L * (1 - easeOut(b / BT.back)), hitT: BT.hit + BT.tween + b, pose: AFTER };
+    return { off: 0, hitT: BT.hit + BT.tween + BT.back, pose: AFTER };
+  };
+  const p1 = phase(s.t1, true, s.ranged);
+  const p2 = s.counter ? phase(s.t2, false, false) : { off: 0, hitT: -1, pose: 1 };
+  const fadeA = t < BT.fade ? t / BT.fade : (t > s.end - BT.fade ? (s.end - t) / BT.fade : 1);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, fadeA));
+  drawBattleBg(s.terr);
+  // 활: (1) 궁병이 직접 쏘는 화살 (BT.shots 개수만큼, 지금은 1발)이 활에서 상대에게 곧게 날아가고, (2) 뒤에서 지원사격하듯 화살 10발이 화면 밖에서 산탄처럼 흩어져 날아옴
+  const drawArrows = behind => {                          // behind=true: 캐릭터 뒤쪽에 떨어지는 지원사격 화살 (캐릭터보다 먼저 그림), false: 직접 쏜 화살
+    if (!s.ranged) return;
+    const q = t - s.t1, specs = arrowSpecs(ax0, dx0, GY);
+    specs.forEach((a, n) => {
+      if (!!a.behind !== behind) return;
+      const f = (q - a.L) / a.F;
+      if (f >= 0 && f <= 1) {                                        // 날아가는 중
+        const x = a.sx + (a.ex - a.sx) * f, y = a.ys + (a.ey - a.ys) * f - Math.sin(f * Math.PI) * a.arc;
+        const ang = Math.atan2((a.ey - a.ys) - Math.cos(f * Math.PI) * Math.PI * a.arc, a.ex - a.sx);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+        if (ARW.ok) {                                                // 화살 그림 (촉 끝이 날아가는 위치에 오게)
+          const k = ARROW_SIZE; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(ARW.img, a.col * 256, 0, 256, 128, -215 * k, -64 * k, 256 * k, 128 * k);
+        } else {                                                     // 그림을 못 읽었을 때: 코드 화살
+          ctx.strokeStyle = '#6a4a2a'; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-28, 0); ctx.lineTo(2, 0); ctx.stroke();
+          ctx.fillStyle = '#d8d0c0'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(1, -3.5); ctx.lineTo(1, 3.5); ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+      }
+      const age = q - (a.L + a.F);                                   // 닿은 뒤: 번쩍이는 효과 4프레임
+      if (ARW.ok && age >= 0 && age < 360) {
+        const k = 0.45 + rand(n, 5, 6) * 0.25;
+        ctx.drawImage(ARW.img, Math.floor(age / 90) * 256, 128, 256, 128, a.ex - 128 * k, a.ey - 64 * k, 256 * k, 128 * k);
+      }
+    });
+  };
+  // 체력 (맞은 뒤 부드럽게 줄어듦)
+  const tw = (hitT, from, to) => hitT < BT.hit ? from : from + (to - from) * Math.min(1, (hitT - BT.hit) / BT.tween);
+  const dHp = p1.hitT >= 0 ? tw(p1.hitT, s.dHp0, s.dHp1) : s.dHp0;
+  const aHp = p2.hitT >= 0 ? tw(p2.hitT, s.aHp0, s.aHp1) : s.aHp0;
+  // 스프라이트
+  const shake = (hitT) => (hitT >= 0 && hitT < BT.hit + 150) ? Math.sin(hitT * 0.09) * 6 * (1 - hitT / (BT.hit + 150)) : 0;
+  const dDead = s.dHp1 <= 0 && p1.hitT > BT.hit + BT.tween;
+  const aDead = s.aHp1 <= 0 && p2.hitT > BT.hit + BT.tween;
+  const hurt = hitT => hitT >= 0 && hitT < BT.hit + BT.tween * 0.8;           // 맞은 자세를 보여주는 구간
+  const drawOne = (u, x, flip, hitT, pose, dead) => {
+    const a = dead ? Math.max(0, 1 - (hitT - BT.hit - BT.tween) / 250) : 1;
+    const flash = (hitT >= 0 && hitT < BT.hit + 120) ? 0.75 * (1 - hitT / (BT.hit + 120)) : 0;
+    if (!battleSprite(u, x + shake(hitT), GY, hurt(hitT) ? 3 : pose, flip, a, flash)) {   // 동작 시트가 아직 없으면 맵 그림으로
+      drawBattleSprite(u, x + shake(hitT), GY, flip ? 0 : 3, a);
+    }
+  };
+  drawArrows(true);                                       // 뒤쪽에 떨어지는 화살은 캐릭터보다 먼저(뒤에) 그림
+  drawOne(A, ax0 + p1.off, false, p2.hitT, p1.pose, aDead);
+  drawOne(D, dx0 - p2.off, true, p1.hitT, p2.pose, dDead);
+  drawArrows(false);                                      // 앞쪽(직접 쏜 화살)
+  // 피해 숫자
+  const dmgText = (u, x, hitT, dmg) => {
+    if (hitT < BT.hit - 80 || dmg <= 0) return;
+    const q = (hitT - (BT.hit - 80)) / 700, y = GY - 190 - Math.min(1, q) * 34;
+    ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 5; ctx.strokeStyle = '#401010';
+    ctx.strokeText(`-${dmg}`, x, y); ctx.fillStyle = u.team === 'ally' ? '#ff9a9a' : '#ffe9a0'; ctx.fillText(`-${dmg}`, x, y);
+  };
+  dmgText(D, dx0, p1.hitT, Math.round(s.dHp0 - s.dHp1));
+  dmgText(A, ax0, p2.hitT, Math.round(s.aHp0 - s.aHp1));
+  battlePlate(A, 16, s.aHp0, aHp, false);
+  battlePlate(D, W - 16, s.dHp0, dHp, true);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('탭하면 건너뜀', W / 2, 470);
+  ctx.restore();
+}
+const flashCache = new Map();
+function battleFlashCanvas(img, src, r, col, sc) {        // 그림 모양 그대로 하얗게 칠한 캔버스 (처음 한 번만 만듦)
+  const k = `${src},${r},${col},${sc}`; let c = flashCache.get(k);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = Math.ceil(288 * sc); c.height = Math.ceil(216 * sc);
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+    g.drawImage(img, col * 288, r * 216, 288, 216, 0, 0, 288 * sc, 216 * sc);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    flashCache.set(k, c);
+  }
+  return c;
+}
+
 function render(t) {
   game.now = t;
   checkEnd();
@@ -1376,6 +1611,7 @@ function render(t) {
   drawBanner();
   drawToast();
   drawSettings();
+  drawBattle();
   requestAnimationFrame(render);
 }
 
