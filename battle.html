@@ -1,0 +1,1917 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0b0b18">
+<link rel="manifest" href="manifest.json">
+<title>나의 삼국지 - 전투</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0b18;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+  canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;width:min(100vw,calc(100vh*4/3));image-rendering:pixelated;image-rendering:crisp-edges;background:#000}
+  #rot{display:none;position:fixed;top:10px;left:0;right:0;text-align:center;color:#ffe9a0;font:600 13px sans-serif;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="640" height="480"></canvas>
+<div id="rot">더 크게 보려면 오른쪽 위 ‘설정’ → 화면 방향 ↻</div>
+<script>
+// =====================================================================
+// 나의 삼국지 - 전투 화면 프로토타입 (1단계: 뼈대 & 타일/그리드)
+// 모든 그래픽은 코드로 그린 오리지널 플레이스홀더입니다.
+// =====================================================================
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ---------- 설정 ----------
+const TW = 48, TH = 24;          // 타일(다이아몬드) 가로/세로
+let rotDeg = 0;                   // 화면 강제 회전 각도 (0 / 90 / -90)
+let W = 640;                      // 화면 논리 폭 (높이는 480 고정, 폭은 폰 비율에 맞춤)
+let OX = 320;
+const OY = 62;         // 맵 원점(화면상 맨 위 꼭짓점)
+const LEVEL = 18;                // 높이 한 단계(px)
+const WATERH = 0.5;              // 물 표면 높이(단계): 땅이 물보다 반 단만 높게 -> 얕은 강둑
+
+// ---------- 지형 ----------
+const TERRAIN = {
+  G: { name: '평지', def: 0,  top: ['#4f9d3a', '#5fb046', '#43882f'] },
+  D: { name: '길',   def: 0,  top: ['#b58f58', '#c4a068', '#9f7c49'] },
+  F: { name: '숲',   def: 20, top: ['#3f8a33', '#4b9a3d', '#357a2a'] },
+  W: { name: '강',   def: 0,  top: ['#2f6fc0', '#4a8ad8', '#2a5fa8'] },
+  H: { name: '언덕', def: 15, top: ['#7da24a', '#8db556', '#6a8d3e'] },
+  T: { name: '수풀', def: 10, top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 나무 한 그루
+  R: { name: '강가', def: 0,  top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 풀밭+물가 절벽
+  S: { name: '계단', def: 0,  top: ['#b58f58', '#c4a068', '#9f7c49'] },   // 언덕 오르내림
+  B: { name: '다리', def: 0,  top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },
+  M: { name: '산',   def: 30, top: ['#7a7468', '#8a8478', '#6a645a'] },   // 통행 불가
+  P: { name: '목책', def: 25, top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 통행 불가
+  K: { name: '여울목', def: 0, top: ['#4a8ad8', '#5a9ae8', '#3a7ac8'] },   // 얕은 물, 걸어서 건넘
+  Z: { name: '대숲', def: 15, top: ['#6a9a3a', '#7aaa4a', '#5a8a2e'] },   // 대나무 숲
+  L: { name: '고지', def: 25, top: ['#7a8a4a', '#8a9a56', '#6a7a3e'] },   // 계단 있는 높은 땅
+  X: { name: '성벽', def: 40, top: ['#8a8478', '#9a9488', '#7a746a'] },   // 통행 불가
+  N: { name: '성문', def: 35, top: ['#8a8478', '#9a9488', '#7a746a'] },
+  O: { name: '연못', def: 0,  top: ['#4f9d3a', '#5fb046', '#43882f'] },   // 풀밭 한쪽에 물웅덩이
+  Y: { name: '늪',   def: 0,  top: ['#3a5a3a', '#486a46', '#2e4a30'] },   // 이동이 느림
+  E: { name: '경사', def: 5,  top: ['#7da24a', '#8db556', '#6a8d3e'] },   // 높이가 다른 두 땅을 잇는 비탈
+  V: { name: '망루', def: 30, top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },
+  C: { name: '막사', def: 20, top: ['#c8b88a', '#d8c89a', '#b8a87a'] },
+  A: { name: '녹각', def: 15, top: ['#8a6a3a', '#9a7a46', '#7a5a2e'] },   // 마름쇠 방책
+  U: { name: '폐허', def: 20, top: ['#8a8478', '#9a9488', '#7a746a'] },
+  Q: { name: '우물', def: 0,  top: ['#8a8478', '#9a9488', '#7a746a'] },
+  J: { name: '바위', def: 30, top: ['#8a8478', '#9a9488', '#7a746a'] },
+};
+// ---------- 맵 모음 (주소 뒤에 ?map=simple 을 붙이면 단순 평원 지도) ----------
+// 지형 글자 (G 평지 D 길 W 강 B 다리 K 여울 F 숲 T 나무 Z 대숲 M 산 J 바위 X 성벽 N 성문 P 목책 V 망루 C 막사 A 녹각 U 폐허 Q 우물 S 계단 E 경사 Y 늪)
+// 높이: 0 = 강/물, 1 = 땅, 2·3 = 고지. 경사/계단 칸은 '높은 쪽' 높이를 적는다 (높은 쪽은 위(NE) 또는 왼쪽 위(NW)). 다리·여울은 땅과 같은 높이 1로 본다
+// units: 아군 5명(관우 먼저), 적군 6명의 시작 칸 [x, y]
+const MAP_SETS = {
+  castle: {   // 시안(예시_지도_115511) 구성: 대각선 강, 성채 고지, 진지, 산
+    map: [
+    'WWWVGPUUGMMMMGGG',
+    'WWWPCPUUGGMMMGGG',
+    'WWWPPPGGGGGGGGGG',
+    'GGWWWGGGGGGGGGGG',
+    'GGGWWWGGGGJJEFTF',
+    'GGGGWWWDDDGGGTFF',
+    'GGGGGWWBGDDDGFFT',
+    'XXXXGGWBWGGDDFTF',
+    'XCGXGGGBWWGGDDDD',
+    'XGGXGGGDWWWGGFFT',
+    'XGGNSGSDGWWKGGGG',
+    'XGQXGGGDGGKKZZZG',
+    'XXXXGGGDGGGWZZZG',
+    'FTFFFTGDGJGGYYWG',
+    'FFTFFFGDJJGGWWWG',
+    'FFFTFFGDGGGGWWWW',
+  ],
+    hgt: [
+    '0001111112222221',
+    '0001111112222221',
+    '0000111112222221',
+    '1100011112222221',
+    '1110001111112111',
+    '1111000111111111',
+    '1111100111111111',
+    '3333110101111111',
+    '3333111100111111',
+    '3333111100011111',
+    '3333322110001111',
+    '3333111111001111',
+    '3333111111100111',
+    '1111111111110001',
+    '1111111111110001',
+    '1111111111110000',
+  ],
+    units: [[7,10],[5,9],[5,11],[7,12],[9,11],[8,5],[10,6],[9,3],[12,5],[12,7],[10,8]], cursor: [7, 10], faces: [2, 0], extra: [[8,11],[6,11]],
+    extraAlly: [[7,11],[7,9],[8,10],[6,12],[8,12],[7,13],[6,9],[5,10],[4,11],[5,12],[9,12],[6,13],[8,13]],                       // 아군 13명 추가 (합 20명)
+    extraEnemy: [[10,5],[9,6],[11,6],[10,7],[9,5],[11,5],[8,6],[12,6],[9,7],[11,7],[10,3],[9,4],[13,6],[11,8]] },               // 적군 14명 추가 (합 20명)
+  simple: {   // 평지와 길 (예시120444)
+    map: [
+    'GGGGGGGGGGGGDGGG',
+    'GGGGGGGGGGGGDGGG',
+    'GGGGGGGGGGGDDGGG',
+    'GGGGGGGGGGDDGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGGGGGGDGGGGG',
+    'GGGGGDDDDDDDDDGG',
+    'GGGGGDGGGGGGGDDD',
+    'GGGGGDGGGGGGGGGG',
+    'GGGGGDGGGGGGGGGG',
+    'GGGGGDGGGGGGGGGG',
+    'DDDDDDGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+    'GGGGGGGGGGGGGGGG',
+  ],
+    hgt: [
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+    '0000000000000000',
+  ],
+    units: [[7,7],[5,6],[5,8],[7,5],[3,7],[9,7],[11,6],[11,8],[13,7],[10,5],[12,9]], cursor: [7, 7], faces: [3, 1], extra: [[5,7],[7,9]],
+    extraAlly: [[6,7],[6,6],[6,8],[6,5],[7,6],[4,7],[8,7],[7,8],[6,9],[6,4],[5,5],[4,6],[8,6]],
+    extraEnemy: [[11,7],[10,7],[12,7],[11,5],[10,6],[12,6],[10,8],[12,8],[11,9],[11,4],[12,5],[9,6],[13,6],[14,7]] },
+};
+// 내가 만든 지도 (메뉴의 '지도 만들기'에서 저장한 것): 주소 뒤에 ?custom=아이디
+const CUSTOM = (() => {
+  const id = new URLSearchParams(location.search).get('custom'); if (!id) return null;
+  try { return (JSON.parse(localStorage.getItem('srpgCustomMaps') || '[]')).find(m => m.id === id) || null; } catch (e) { return null; }
+})();
+if (CUSTOM) {
+  const firstAlly = CUSTOM.units.find(p => p.t === 'ally') || { x: 7, y: 7 };
+  MAP_SETS.custom = { map: CUSTOM.map, hgt: CUSTOM.hgt, units: Array(11).fill([0, 0]), cursor: [firstAlly.x, firstAlly.y], faces: [3, 1],
+    extra: [[0, 0], [0, 0]], extraAlly: [], extraEnemy: [], custom: CUSTOM };    // units/extra는 기본 부대 만드는 코드를 통과시키려는 자리표시 (아래에서 내 배치로 교체)
+}
+const MAP_ID = CUSTOM ? 'custom' : ((new URLSearchParams(location.search).get('map') in MAP_SETS) ? new URLSearchParams(location.search).get('map') : 'castle');
+const MAP = MAP_SETS[MAP_ID].map;
+const HGT_RAW = MAP_SETS[MAP_ID].hgt;
+
+const HGT = HGT_RAW.map((row, y) => [...row].map((c, x) => 'BK'.includes(MAP[y][x]) ? '1' : c).join(''));
+const HMAX = Math.max(...HGT.join('').split('').map(Number));
+const N = MAP.length;
+
+// ---------- 도트 스프라이트 (문자 = 팔레트 키) ----------
+const SOLDIER = [
+  '....kkkk...p',
+  '...kaaaak..p',
+  '...kaaaak..p',
+  '...kssssk..p',
+  '...ksksk...p',
+  '....kkkk...p',
+  '..kbbbbbk.kp',
+  '.kbbbbbbbkkp',
+  '.kbbbbbbbk.p',
+  '.ksbbbbbbk.p',
+  '..kbbbbbk..p',
+  '..kllklk...p',
+  '..kllklk...p',
+  '..kllklk....',
+  '..kkk.kkk...',
+];
+const HERO = [   // 관우: 녹색 전포, 긴 수염, 큰 도(刀)
+  '......yyyy........',
+  '.....gggggg.....o.',
+  '....gggggggg...oo.',
+  '....kkrrrrkk..o...',
+  '....krwrrwrk..o...',
+  '....krrrrrrk..o...',
+  '....kdrrrrdk..o...',
+  '....kddrrddk..o...',
+  '....kdddddddk.o...',
+  '...kkdddddddkko...',
+  '..kggggddggggko...',
+  '.kgggggggggggkso..',
+  '.kgggyyyyyyggkso..',
+  '.ksggggggggggk.o..',
+  '..kggggggggggk.o..',
+  '..kggggggggggk.o..',
+  '...kgggggggggk.o..',
+  '...kdddkkdddk..o..',
+  '...kdddkkdddk..o..',
+  '...kkkk..kkkk..o..',
+];
+const PORTRAIT_GUAN = [
+  '......yyyy......',
+  '.....gggggg.....',
+  '....gggggggg....',
+  '...GGGGGGGGGG...',
+  '...kkrrrrrrkk...',
+  '...krrrrrrrrk...',
+  '...krwkrrkwrk...',
+  '...krrrrrrrrk...',
+  '...krrrRRrrrk...',
+  '...kdrrrrrrdk...',
+  '...kddrrrrddk...',
+  '...kdddddddk....',
+  '....kddddddk....',
+  '....kddddddk....',
+  '.....kddddk.....',
+  '......kkkk......',
+];
+const PAL_COMMON = { k:'#1a1420', s:'#f0c8a0', p:'#c8c8d0', o:'#d8d8e8',
+  r:'#c9503a', R:'#a03a2a', w:'#ffffff', d:'#151515', y:'#e8c030',
+  g:'#2e8b3e', G:'#1d5e2a' };
+const PAL_ALLY  = { ...PAL_COMMON, a:'#3aa84a', b:'#2f8a3c', l:'#4a5a3a' };
+const PAL_ENEMY = { ...PAL_COMMON, a:'#c03a3a', b:'#a02a2a', l:'#5a3a3a' };
+
+function drawSprite(rows, pal, x, y, scale) {   // (x,y) = 발 중앙 하단
+  const w = Math.max(...rows.map(r => r.length));
+  const h = rows.length;
+  const x0 = Math.round(x - (w * scale) / 2);
+  const y0 = Math.round(y - h * scale);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < rows[j].length; i++) {
+      const col = pal[rows[j][i]];
+      if (!col) continue;
+      ctx.fillStyle = col;
+      ctx.fillRect(x0 + i * scale, y0 + j * scale, scale, scale);
+    }
+  }
+}
+
+// ---------- 유닛 ----------
+const units = [
+  { name:'관우',   team:'ally',  hero:true, x:7, y:7, lv:12, hp:148, max:170, atk:34, def:22, mov:5, cls:'장수', mp:20, maxMp:20, tactics:['fire', 'heal', 'rally'] },
+  { name:'아군 병사', team:'ally',  x:6, y:7, lv:5, hp:52, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:6, y:6, lv:5, hp:60, max:60, atk:14, def:10, mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:7, y:6, lv:4, hp:48, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'아군 병사', team:'ally',  x:5, y:7, lv:4, hp:50, max:55, atk:13, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:9, y:7, lv:5, hp:58, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:7, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:8, lv:4, hp:44, max:55, atk:14, def:8,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:11, y:7, lv:6, hp:70, max:70, atk:16, def:11, mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:11, y:8, lv:5, hp:60, max:60, atk:15, def:9,  mov:4, cls:'보병' },
+  { name:'적 병사',  team:'enemy', x:10, y:6, lv:5, hp:56, max:60, atk:15, def:10, mov:4, cls:'보병' },
+];
+units.forEach((u, i) => { [u.x, u.y] = MAP_SETS[MAP_ID].units[i]; });
+// 캐릭터 그림을 쓰는 아군 (spr = 그림 시트의 행). 나머지는 도트 병사
+units[0].spr = 1;
+[['유비', 0], ['장비', 2], ['조운', 3]].forEach(([n, r], i) => { units[i + 1].name = n; units[i + 1].spr = r; });
+units[4].name = '아군 보병'; units[4].sh = 1; units[4].spr = 0;   // 일반병 시트의 보병
+// 병과별 능력 보정 (mov 이동력 / rng 사거리 / 나머지는 기본 능력치에 더하기)
+const CLASS_STAT = {
+  '보병':     { mov: 0,  rng: 1 },
+  '기병':     { mov: 2,  rng: 1, atk: 3, def: -1 },              // 빠르고 공격이 셈
+  '궁병':     { mov: 0,  rng: 2, rngMin: 2, atk: -1, hp: -10 },  // 2칸 거리에서만 쏨(바로 옆 적은 못 침, 근접 공격 없음), 몸은 약함
+  '철갑기병': { mov: 1,  rng: 1, atk: 2, def: 6, hp: 15 },       // 단단한 돌격병
+};
+function setClass(u, cls) {
+  const s = CLASS_STAT[cls];
+  u.cls = cls; u.rng = s.rng; u.rngMin = s.rngMin || 1; u.mov += s.mov; u.atk += s.atk || 0; u.def += s.def || 0;
+  u.max += s.hp || 0; u.hp += s.hp || 0;
+}
+// 아군 일반병 추가: 궁병 + 기병 (초록색 시트 = sh 1)
+[['아군 궁병', 2, 4], ['아군 기병', 1, 5]].forEach(([n, r, lv], i) => {
+  units.push({ name: n, team: 'ally', sh: 1, spr: r, x: 0, y: 0, lv, hp: 50 + lv * 2, max: 50 + lv * 2, atk: 9 + lv, def: 5 + lv, mov: 4, cls: '보병' });
+  const u = units[units.length - 1]; [u.x, u.y] = MAP_SETS[MAP_ID].extra[i];
+  setClass(u, ['보병', '기병', '궁병', '철갑기병'][r]);
+});
+// 일반 병사 추가 배치: 아군 13명(보병5 궁병4 기병3 철갑기병1) + 적군 14명 -> 양쪽 모두 20명
+const SOLDIER_CLS = ['보병', '기병', '궁병', '철갑기병'];
+const MIX_ALLY = [0, 0, 0, 0, 2, 2, 2, 1, 1, 1, 3, 0, 2];
+MAP_SETS[MAP_ID].extraAlly.forEach(([x, y], i) => {
+  const r = MIX_ALLY[i], lv = 3 + Math.floor(rand(x, y, 31) * 3);
+  units.push({ name: `아군 ${SOLDIER_CLS[r]} ${i + 3}`, team: 'ally', sh: 1, spr: r, x, y, lv, hp: 50 + lv * 2, max: 50 + lv * 2, atk: 9 + lv, def: 5 + lv, mov: 4, cls: '보병' });
+  setClass(units[units.length - 1], SOLDIER_CLS[r]);
+});
+MAP_SETS[MAP_ID].extraEnemy.forEach(([x, y], i) => {
+  const lv = 4 + Math.floor(rand(x, y, 32) * 3);
+  units.push({ name: '적 병사', team: 'enemy', x, y, lv, hp: 50 + lv * 2, max: 50 + lv * 2, atk: 10 + lv, def: 5 + lv, mov: 4, cls: '보병' });   // 그림/병과는 아래 ENEMY_SPR로 정해짐
+});
+const ENEMY_SPR = [2, 2, 2, 2, 2, 2];                  // 테스트용: 적군 전부 궁병. 원래 구성(보병3 궁병1 기병1 철갑기병1)은 [0, 0, 0, 2, 1, 3]
+// 적군: 붉은색 일반병 시트. 보병 3 + 궁병 1 + 기병 1 + 철갑기병 1
+units.filter(u => u.team === 'enemy').forEach((u, i) => {
+  u.sh = 2; u.spr = ENEMY_SPR[i] ?? 2;                // 목록에 없는 추가 병사는 궁병
+  const cls = ['보병', '기병', '궁병', '철갑기병'][u.spr];
+  setClass(u, cls);
+  if (cls !== '보병') u.name = '적 ' + cls + ' ' + (i + 1);
+});
+if (MAP_SETS[MAP_ID].custom) {                            // 내가 만든 지도: 배치한 유닛으로 교체 (장수 4명은 기본 능력치 그대로)
+  const C = MAP_SETS[MAP_ID].custom, heroes = units.slice(0, 4);
+  const HST = { 관우: [78, 92, 98, 68, 90], 유비: [40, 55, 60, 45, 50], 장비: [30, 62, 58, 40, 45], 조운: [50, 45, 50, 55, 52] }, HEXP = { 관우: 40, 유비: 20, 장비: 60, 조운: 0 };
+  units.length = 0;
+  let nA = 0, nE = 0;
+  C.units.forEach(p => {
+    let u;
+    if (p.k.startsWith('hero:')) {
+      const n = p.k.slice(5), t = heroes.find(q => q.name === n); if (!t) return;
+      u = { ...t, x: p.x, y: p.y, tactics: t.tactics ? [...t.tactics] : undefined }; u.preStats = HST[n]; u.preExp = HEXP[n];
+    } else {
+      const r = SOLDIER_CLS.indexOf(p.k); if (r < 0) return;
+      const ally = p.t === 'ally', lv = (ally ? 3 : 4) + Math.floor(rand(p.x, p.y, 33) * 3);
+      u = { name: ally ? `아군 ${p.k} ${++nA}` : `적 ${p.k} ${++nE}`, team: ally ? 'ally' : 'enemy', sh: ally ? 1 : 2, spr: r, x: p.x, y: p.y, lv,
+            hp: 50 + lv * 2, max: 50 + lv * 2, atk: (ally ? 9 : 10) + lv, def: 5 + lv, mov: 4, cls: '보병' };
+      setClass(u, p.k);
+    }
+    units.push(u);
+  });
+}
+units.forEach(u => { if (u.spr !== undefined) u.face = MAP_SETS[MAP_ID].faces[u.team === 'ally' ? 0 : 1]; });   // 시작할 때 보는 방향 (0 SW, 1 NW, 2 NE, 3 SE)
+// ---------- 사기 ----------
+// 사기(0~100): 공격을 받으면 조금씩 떨어지고, 낮을수록 공격력이 약해짐 (100: x1.0 / 50: x0.8 / 0: x0.6)
+const MORALE_MAX = 100, MORALE_LOSS = 5;
+units.forEach(u => { u.mmax = MORALE_MAX; u.morale = MORALE_MAX; });     // mmax: 사기 상한 (레벨업 때 매력만큼 성장)
+const moraleMul = u => 0.6 + 0.4 * u.morale / u.mmax;
+
+// ---------- 능력치 / 경험치 / 레벨업 ----------
+// 능력치(0~100): 지력·통솔·무력·정치·매력. units 배열과 같은 순서 [지력, 통솔, 무력, 정치, 매력]
+//   레벨업 성장: 공격 = 무력+통솔 / 방어 = 통솔+지력 / 이동 = 통솔+매력 / 사기(상한) = 매력 / 군량 소모 = 정치
+const STATS = [
+  [78, 92, 98, 68, 90],                                    // 관우
+  [40, 55, 60, 45, 50], [30, 62, 58, 40, 45], [50, 45, 50, 55, 52], [35, 50, 64, 38, 42],   // 아군 병사
+  [30, 50, 55, 35, 35], [28, 48, 60, 32, 30], [40, 45, 45, 40, 38],                         // 적 병사
+  [35, 60, 66, 45, 40], [32, 52, 58, 38, 36], [34, 50, 56, 42, 38],
+  [45, 48, 52, 40, 44], [30, 52, 62, 36, 40],               // 아군 궁병, 아군 기병 (맨 끝에 추가됨)
+];
+const EXP0 = [40, 20, 60, 0, 85, 0, 0, 0, 0, 0, 0, 10, 10];          // 시작 경험치 (100이 되면 레벨업)
+units.forEach((u, i) => { [u.int, u.lead, u.war, u.pol, u.cha] = u.preStats || (!CUSTOM && STATS[i]) || [0, 1, 2, 3, 4].map(k => 30 + Math.floor(rand(i, 41, k) * 30)); u.exp = u.preExp ?? (CUSTOM ? undefined : EXP0[i]) ?? Math.floor(rand(i, 42, 1) * 40); });   // 추가 병사는 능력치/경험치를 무작위로
+const MAX_MOV = 8;
+const grow = (v, k) => { const x = k * v / 100, f = Math.floor(x); return f + (Math.random() < x - f ? 1 : 0); };   // 평균 k*v/100 (소수는 확률로)
+const ration = u => Math.max(1, Math.round((1 + u.lv * 0.4) * (1.6 - u.pol / 100)));   // 턴당 군량 소모 (정치가 높을수록 적음)
+function toast(msg) { game.toasts.push(msg); }
+function levelUp(u) {
+  u.lv++;
+  const g = { atk: grow((u.war + u.lead) / 2, 3), def: grow((u.lead + u.int) / 2, 2.5),
+              mov: u.mov >= MAX_MOV ? 0 : grow((u.lead + u.cha) / 2, 0.35), mor: grow(u.cha, 2.5) };
+  u.atk += g.atk; u.def += g.def; u.mov += g.mov; u.mmax += g.mor; u.morale += g.mor;
+  popup(u, 'LEVEL UP!', '#ffe650', -30, 300);
+  const parts = [['공격', g.atk], ['방어', g.def], ['이동', g.mov], ['사기', g.mor]].filter(q => q[1] > 0).map(q => `${q[0]}+${q[1]}`);
+  toast(`${u.name} Lv ${u.lv}!  ${parts.join('  ') || '변화 없음'}`);
+}
+function gainExp(u, n) {
+  if (u.team !== 'ally' || u.hp <= 0 || n <= 0) return;
+  popup(u, `EXP+${n}`, '#ffd070', -16, 150);
+  u.exp += n;
+  while (u.exp >= 100) { u.exp -= 100; levelUp(u); }
+}
+const attackExp = (a, d) => 12 + (d.hp <= 0 ? 25 : 0) + 3 * Math.max(0, d.lv - a.lv);   // 공격 경험치 (처치 보너스, 강한 적일수록 많이)
+function consumeFood() {                                 // 턴이 바뀔 때 군량 소모
+  const need = units.filter(u => u.team === 'ally').reduce((n, u) => n + ration(u), 0);
+  if (game.food >= need) { game.food -= need; return; }
+  game.food = 0;
+  units.filter(u => u.team === 'ally').forEach(u => { u.morale = Math.max(0, u.morale - 10); });
+  toast('군량이 부족합니다! 아군 사기 -10');
+}
+// 병종별 반격 여부 (보병은 반격 없음 — 나중에 궁병/기병/장수 등을 여기에 추가)
+const CLASS_COUNTER = { '보병': false, '장수': true, '기병': true, '철갑기병': true, '궁병': false };
+const canCounter = u => CLASS_COUNTER[u.cls] ?? false;
+const rngOf = u => u.rng || 1;                            // 공격 사거리(칸)
+const minRngOf = u => u.rngMin || 1;                      // 최소 사거리 (궁병은 2: 바로 옆은 공격 못 함)
+const cursor = { x: MAP_SETS[MAP_ID].cursor[0], y: MAP_SETS[MAP_ID].cursor[1] };
+
+// ---------- 2단계: 게임 상태 / 이동 범위 ----------
+const MAX_TURN = 15;
+const HERO_RULE = units.some(u => u.hero);                  // 관우가 있는 지도면 관우가 쓰러질 때 패배, 없으면 아군 전멸이 패배
+const game = { toasts: [], toast: null, food: 400, phase: 'player', turn: 1, sel: null, reach: null, atk: null, now: 0, cmd: null, fx: [] };   // cmd: 지시 메뉴 상태, fx: 떠오르는 데미지 글자
+const COST = { G: 1, D: 1, F: 2, H: 2, W: 99, T: 2, R: 1, S: 1, B: 1, M: 99, P: 99, K: 2, Z: 2, L: 3, X: 99, N: 1, Y: 3, O: 2, E: 1, V: 99, C: 99, A: 3, U: 2, Q: 99, J: 99 };    // 지형별 이동 비용 (99 = 통과 불가: 강/산/목책)
+const key = (x, y) => y * N + x;
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+// 이동 가능 칸 계산 (비용 합 <= 이동력). 적은 못 지나가고, 다른 유닛 칸엔 멈출 수 없음
+function reachable(u) {
+  const best = new Map();
+  const start = { x: u.x, y: u.y, cost: 0, prev: null };
+  best.set(key(u.x, u.y), start);
+  const queue = [start];
+  while (queue.length) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const c = queue.shift();
+    for (const [dx, dy] of DIRS) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N || !canStep(c.x, c.y, nx, ny)) continue;
+      const cost = c.cost + COST[MAP[ny][nx]];
+      if (cost > u.mov) continue;
+      const o = unitAt(nx, ny);
+      if (o && o.team !== u.team) continue;
+      const old = best.get(key(nx, ny));
+      if (old && old.cost <= cost) continue;
+      const n = { x: nx, y: ny, cost, prev: c };
+      best.set(key(nx, ny), n);
+      queue.push(n);
+    }
+  }
+  for (const [k, n] of [...best]) {
+    const o = unitAt(n.x, n.y);
+    if (o && o !== u) best.delete(k);
+  }
+  return best;
+}
+// 이동 후 닿는 적 (이동 가능 칸에 인접한 적)
+function attackable(u, reach) {
+  const set = new Set();
+  for (const n of reach.values()) {
+    for (const o of units) {
+      const d = Math.abs(o.x - n.x) + Math.abs(o.y - n.y);
+      if (o.team !== u.team && d >= minRngOf(u) && d <= rngOf(u)) set.add(key(o.x, o.y));
+    }
+  }
+  return set;
+}
+function select(u) {
+  sfx('select');
+  game.sel = u; ui.infoOpen = true;                      // 선택하면 정보창 열림
+  game.reach = reachable(u);
+  game.atk = attackable(u, game.reach);
+}
+function deselect() { game.sel = game.reach = game.atk = null; ui.infoOpen = false; }   // 선택이 풀리면 캐릭터 정보창도 닫음
+function moveUnit(u, node) {
+  const ox = u.x, oy = u.y, path = [];
+  for (let n = node; n; n = n.prev) path.unshift({ x: n.x, y: n.y });
+  u.anim = { path, t0: game.now, per: 170 };
+  u.x = node.x; u.y = node.y;      // 논리 위치는 즉시 도착지
+  deselect();
+  openCmd(u, ox, oy);              // 이동 끝나면 지시 메뉴
+  ui.infoOpen = true;              // 메뉴가 떠 있는 동안은 정보창 유지
+  cursor.x = u.x; cursor.y = u.y;
+}
+function endTurn() {                                     // 아군 턴 종료 -> 적 턴 시작
+  if (game.cmd || game.phase !== 'player' || anyAnim()) return;
+  deselect();
+  game.phase = 'enemy';
+  sfx('drumE'); game.banner = { text: '적군 턴', color: '#ff9a9a', sub: `${game.turn}턴`, t0: game.now };
+  game.saved = { zlv, cx: cam.cx, cy: cam.cy };          // 내가 보던 자리/배율 기억 (배율은 그대로 두고, 움직이는 적을 따라감)
+  setTimeout(enemyTurn, 500);
+}
+// ---------- 적 턴 AI ----------
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const gameOver = () => game.phase === 'won' || game.phase === 'lost';
+function allyDistMap(foes) {                             // 아군들로부터 각 칸까지의 걸어서 거리 (강 제외)
+  const best = new Map(), queue = [];
+  for (const f of foes) { best.set(key(f.x, f.y), 0); queue.push({ x: f.x, y: f.y, c: 0 }); }
+  while (queue.length) {
+    queue.sort((a, b) => a.c - b.c);
+    const c = queue.shift();
+    if (c.c > best.get(key(c.x, c.y))) continue;
+    for (const [dx, dy] of DIRS) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N || COST[MAP[ny][nx]] >= 99 || !canStep(c.x, c.y, nx, ny)) continue;
+      const cost = c.c + COST[MAP[ny][nx]], old = best.get(key(nx, ny));
+      if (old !== undefined && old <= cost) continue;
+      best.set(key(nx, ny), cost); queue.push({ x: nx, y: ny, c: cost });
+    }
+  }
+  return best;
+}
+function pickEnemyMove(e) {                              // 이동 칸 + 공격 대상 결정
+  const reach = reachable(e), foes = units.filter(u => u.team === 'ally');
+  let best = null;
+  for (const n of reach.values()) {                      // 1순위: 공격 가능한 칸 (약한 적/관우 우선, 방어 지형 선호)
+    for (const t of units) {
+      const d = Math.abs(t.x - n.x) + Math.abs(t.y - n.y);
+      if (t.team === e.team || d < minRngOf(e) || d > rngOf(e)) continue;
+      const score = (100 - t.hp) + (t.hero ? 30 : 0) + TERRAIN[MAP[n.y][n.x]].def - n.cost;
+      if (!best || score > best.score) best = { node: n, target: t, score };
+    }
+  }
+  if (best) return best;
+  let near = null;                                       // 2순위: 가장 가까운 아군 쪽으로 접근 (강을 돌아가는 길 기준)
+  const dm = allyDistMap(foes);
+  for (const n of reach.values()) {
+    const d = dm.get(key(n.x, n.y)) ?? 999;
+    if (!near || d < near.d || (d === near.d && n.cost < near.node.cost)) near = { node: n, d };
+  }
+  return near && { node: near.node, target: null };
+}
+async function enemyTurn() {
+  for (const e of units.filter(u => u.team === 'enemy')) {
+    if (gameOver()) return;
+    if (!units.includes(e)) continue;
+    const m = pickEnemyMove(e);
+    if (!m) continue;
+    if (m.node.x !== e.x || m.node.y !== e.y || m.target) { game.follow = e; await wait(zlv > 0 ? 550 : 0); }   // 행동하는 적에게 화면을 맞춤
+    if (m.node.x !== e.x || m.node.y !== e.y) {
+      const path = []; for (let n = m.node; n; n = n.prev) path.unshift({ x: n.x, y: n.y });
+      e.anim = { path, t0: game.now, per: 170 };
+      e.x = m.node.x; e.y = m.node.y;
+      while (e.anim) await wait(60);
+    }
+    await wait(150);
+    if (m.target && units.includes(m.target)) {
+      const snap = battleSnap(e, m.target);
+      hit(e, m.target);
+      if (m.target.hp > 0 && canCounter(m.target) && dist(e, m.target) <= rngOf(m.target)) hit(m.target, e);   // 반격 (반격 가능한 병종만)
+      startBattle(snap);
+      while (game.battle) await wait(60);                 // 싸우는 장면이 끝날 때까지 기다림
+    }
+    await wait(350);
+    checkEnd();
+  }
+  if (gameOver()) return;
+  units.forEach(u => { u.moved = false; });
+  game.turn++;
+  consumeFood();
+  if (game.turn > MAX_TURN) { game.phase = 'lost'; game.why = `${MAX_TURN}턴 안에 적을 쓰러뜨리지 못했습니다`; return; }
+  game.follow = null;
+  restoreView();
+  game.phase = 'player';
+  sfx('drumA'); game.banner = { text: '아군 턴', color: '#8ac8ff', sub: `${game.turn}턴 / ${MAX_TURN}턴`, t0: game.now };
+}
+function restoreView() {                                 // 내 턴이 되면 보던 자리/배율로 부드럽게 복귀
+  const v = game.saved; if (!v) return;
+  const z = zoomOf(v.zlv);
+  zlv = v.zlv;
+  Object.assign(cam, { wx: v.cx, wy: v.cy, tz: z, tax: VCX, tay: VCY,
+    ax: VCX + (v.cx - cam.cx) * cam.z, ay: VCY + (v.cy - cam.cy) * cam.z });   // 지금 화면에서 끊김 없이 이어지게
+  game.saved = null;
+}
+function autoEndTurn() {                                // 아군이 모두 행동을 마치면 잠시 뒤 자동으로 적 턴
+  const mine = units.filter(u => u.team === 'ally');
+  if (game.phase !== 'player' || game.cmd || game.sel || anyAnim() || !mine.length || mine.some(u => !u.moved)) { game.autoAt = 0; return; }
+  if (!game.autoAt) game.autoAt = game.now + 800;        // 마지막 행동 결과(데미지 글자)를 잠깐 보여줌
+  else if (game.now >= game.autoAt) { game.autoAt = 0; endTurn(); }
+}
+function checkEnd() {                                    // 승패 판정
+  if (gameOver()) return;
+  if (!units.some(u => u.team === 'enemy')) { game.phase = 'won'; game.why = '적군을 모두 물리쳤습니다'; sfx('win'); }
+  else if (HERO_RULE ? !units.some(u => u.hero) : !units.some(u => u.team === 'ally')) { game.phase = 'lost'; game.why = HERO_RULE ? '관우가 쓰러졌습니다' : '아군이 모두 쓰러졌습니다'; sfx('lose'); }
+}
+const anyAnim = () => !!game.battle || units.some(u => u.anim);
+// 애니메이션 중인 유닛의 현재 (소수) 좌표
+const STEP_GO = 0.7;                                     // 한 칸 시간 중 걷는 비율 (나머지는 쉼)
+const stepMove = f => { const t = Math.min(1, f / STEP_GO); return 1 - (1 - t) * (1 - t); };   // 척: 빠르게 나가서 딱 멈춤
+function unitPos(u) {
+  if (!u.anim) return { fx: u.x, fy: u.y };
+  const a = u.anim, e = (game.now - a.t0) / a.per, i = Math.floor(e);
+  if (i >= a.path.length - 1) { u.anim = null; return { fx: u.x, fy: u.y }; }
+  const p = a.path[i], q = a.path[i + 1], f = e - i;
+  if (a.si !== i) { a.si = i; stepSound(u); }              // 한 칸 시작할 때마다 발소리
+  if (u.spr !== undefined && (q.x !== p.x || q.y !== p.y)) u.face = faceOf(q.x - p.x, q.y - p.y);
+  const m = stepMove(f);                                  // 저벅(이동) 후 쉼: 한 칸 시간의 앞부분에서만 움직이고 나머지는 멈춤
+  return { fx: p.x + (q.x - p.x) * m, fy: p.y + (q.y - p.y) * m };
+}
+
+// ---------- 좌표 변환 ----------
+const hAt = (x, y) => +HGT[y][x];
+const isSlope = c => c === 'E' || c === 'S';
+function slopeAxis(x, y) {                               // 'y': 높은 쪽이 NE(위쪽 오른쪽) / 'x': 높은 쪽이 NW(위쪽 왼쪽) / null: 잘못 놓음
+  const h = hAt(x, y);
+  if (y > 0 && y < N - 1 && hAt(x, y - 1) === h && hAt(x, y + 1) === h - 1) return 'y';
+  if (x > 0 && x < N - 1 && hAt(x - 1, y) === h && hAt(x + 1, y) === h - 1) return 'x';
+  return null;
+}
+const lift = (x, y) => (MAP[y][x] === 'K' ? WATERH : hAt(x, y) - (isSlope(MAP[y][x]) && slopeAxis(x, y) ? 0.5 : 0)) * LEVEL;   // 여울은 물높이   // 그 칸 바닥의 높이(px)
+function edgeH(x, y, dx, dy) {                           // 칸 (x,y)의 (dx,dy)쪽 가장자리 높이 (null = 그쪽으론 못 지나감)
+  const h = hAt(x, y);
+  if (!isSlope(MAP[y][x])) return h;
+  const ax = slopeAxis(x, y); if (!ax) return h;
+  const hd = ax === 'y' ? [0, -1] : [-1, 0];
+  if (dx === hd[0] && dy === hd[1]) return h;
+  if (dx === -hd[0] && dy === -hd[1]) return h - 1;
+  return null;
+}
+const canStep = (x, y, nx, ny) => { const a = edgeH(x, y, nx - x, ny - y), b = edgeH(nx, ny, x - nx, y - ny); return a !== null && a === b; };
+const iso = (x, y) => ({ sx: OX + (x - y) * (TW / 2), sy: OY + (x + y) * (TH / 2) });
+
+// ---------- 타일 그리기 ----------
+function rand(x, y, k) {                     // 결정적 의사난수
+  let h = (x * 374761393 + y * 668265263 + k * 2147483647) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177 | 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function diamond(cx, top, fill, stroke) {
+  ctx.beginPath();
+  ctx.moveTo(cx, top);
+  ctx.lineTo(cx + TW / 2, top + TH / 2);
+  ctx.lineTo(cx, top + TH);
+  ctx.lineTo(cx - TW / 2, top + TH / 2);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+}
+// ---------- 타일 그림 (assets/tiles/*.png, tools/make_tiles.py 로 만든 것) ----------
+// 그림이 아직 없거나 못 불러오면 아래 drawTile 의 코드 그림으로 자동 대체된다.
+const TILE_IMG = {};
+let tileInfo = null;
+fetch('assets/tiles.json').then(r => r.json()).then(info => {
+  tileInfo = info;
+  Object.keys(info).filter(k => k !== 'dw').forEach(n => {
+    const im = new Image(); im.onload = () => { TILE_IMG[n] = im; }; im.src = `assets/tiles/${n}.png`;
+  });
+}).catch(() => {});
+// ---------- 타일 그림 (일괄타일 시트 원본 그대로, 칸 256x256 / 4x4) ----------
+// 시트: 1 풀·물·길 / 2 물·물가 / 3 길 16장 / 4 절벽 블록·경사·계단 / 5 숲·산·늪 / 6 성벽·문·목책·다리 / 9 진지 소품·여울
+// cy = 칸 안에서 윗면 마름모 중심의 높이, fw = 윗면 폭 (둘 다 그림에서 잰 값)
+const SHEETX = { 1: { cy: 122, fw: 240 }, 2: { cy: 125, fw: 244 }, 3: { cy: 112, fw: 240 }, 4: { cy: 95, fw: 244 },
+                 5: { cy: 144, fw: 240 }, 6: { cy: 122, fw: 230 }, 9: { cy: 122, fw: 240 }, 10: { cy: 125, fw: 240 }, 11: { cy: 127, fw: 249 }, 12: { cy: 123, fw: 232 }, 13: { cy: 180, fw: 651, cw: 672, ch: 378, cx: 336 },
+                 14: { cy: 162, fw: 304, cw: 336, ch: 300, cx: 168 },
+                 15: { cy: 52.5, fw: 181, cw: 206, ch: 128, cx: 103, ox: 260, oy: 9 },
+                 16: { cy: 82, fw: 290, cw: 332, ch: 200, cx: 161.5, ox: 13, oy: 275 } };   // 16: 길122427 평지 풀 4장 (2번째 칸 들꽃)   // 15: 길122057 통일 세트 (타일 186x119, 간격 206x122). fw를 실제 폭보다 약간 작게 잡아 타일끼리 살짝 겹치게 함 -> 칸 사이 이음선이 안 보임   // 14: 코너 2장 (길121816, 336x300 칸): 1열 = 아래 코너(SE+SW), 2열 = 위 코너(NW+NE)
+for (const k in SHEETX) { const im = new Image(); im.onload = () => { SHEETX[k].ok = true; }; im.src = 'assets/tiles' + k + '.png'; SHEETX[k].img = im; }
+// ---------- 캐릭터 그림 (assets/characters1.png = 캐릭터1_유비관우장비조운.png 원본 그대로) ----------
+// 4행(0 유비 1 관우(기마) 2 장비 3 조운(기마)) x 4열(방향 0 SW, 1 NW, 2 NE, 3 SE), 칸 288x216
+// 시트 0: 영웅(유비 관우 장비 조운) / 시트 1: 아군 일반병(초록) / 시트 2: 적군 일반병(붉은색). 일반병 행: 0 보병, 1 기병, 2 궁병, 3 철갑기병
+const CH = [
+  { src: 'assets/characters1.png', foot: [[194, 182, 182, 194], [201, 199, 199, 204], [189, 179, 177, 189], [201, 198, 198, 200]],
+    top: [[33, 39, 39, 33], [13, 15, 15, 13], [36, 40, 40, 36], [10, 13, 13, 10]] },
+  { src: 'assets/characters2.png', foot: [[183, 177, 194, 202], [202, 199, 199, 202], [178, 177, 177, 179], [203, 199, 199, 203]],
+    top: [[48, 50, 50, 48], [14, 6, 17, 13], [52, 30, 30, 52], [12, 7, 15, 12]] },
+  { src: 'assets/characters3.png', foot: [[183, 177, 194, 202], [202, 199, 199, 202], [178, 177, 177, 179], [203, 199, 199, 203]],   // 시트 2: 적군(붉은색) 일반병, 시트 1과 같은 구성
+    top: [[48, 50, 50, 48], [14, 6, 17, 13], [52, 30, 30, 52], [12, 7, 15, 12]] },
+];
+CH.forEach(s => { s.img = new Image(); s.img.onload = () => { s.ok = true; }; s.img.src = s.src; });
+// 걷기 그림(다리를 크게 벌린 칸, 서 있는 시트와 같은 칸 배치): 시트 0(영웅)만 있음. 왼발 앞 / 오른발 앞을 칸마다 번갈아 보여줌
+CH[0].walk = ['assets/walkA1.png', 'assets/walkB1.png'].map(src => { const im = new Image(); im.onload = () => { im.ok = true; }; im.src = src; return im; });
+const hasChar = u => u.spr !== undefined && CH[u.sh || 0].ok;                                                      // 캐릭터 그림이 있는 유닛인가
+const charScale = row => (row === 1 || row === 3) ? 0.2 : 0.24;                                                  // 기마는 크게 그려져 있어서 작게
+const faceOf = (dx, dy) => Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 3 : 1) : (dy > 0 ? 0 : 2);                   // 걸음 방향 -> 열 (+x=SE, -x=NW, +y=SW, -y=NE)
+function drawCharHead(u, x, y, size) {                                                                             // 초상화: 정면 칸에서 얼굴 부분
+  const S = CH[u.sh || 0], row = u.spr;
+  if (!S.ok) return;
+  const top = S.top[row][0], sh = (row === 1 || row === 3) ? 110 : 100;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(S.img, 144 - sh / 2 - (row === 1 && !u.sh ? 20 : 0), row * 216 + top - 4, sh, sh, x, y, size, size);
+  ctx.imageSmoothingEnabled = false;
+}
+const pick = (list, x, y, k) => list[Math.floor(rand(x, y, k) * list.length)];
+// 속도: 큰 원본 칸을 매 프레임 줄여 그리면 폰에서 느리므로, 칸마다 한 번만 (화면 배율 x PS 크기로) 줄여서 저장해 두고 그걸 그린다
+const PS = 2.5;                                           // 저장 해상도 배율 (2단 확대(2배)에서도 선명하게)
+const scaledCache = new Map();
+function scaledPiece(img, id, sx, sy, sw, sh, k) {       // 원본 (sx,sy,sw,sh) 조각을 k배로 줄인 캔버스 (처음 한 번만 만듦)
+  let c = scaledCache.get(id);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    scaledCache.set(id, c);
+  }
+  return c;
+}
+function drawCell(sh, col, row, sx, cyWorld, flip) {     // 시트 칸 하나를 윗면 중심이 (sx, cyWorld)에 오게 그린다
+  const X = SHEETX[sh]; if (!X.ok) return false;
+  const cw = X.cw || 256, ch = X.ch || 256, cx = X.cx || 128;       // 칸 크기, 칸 안 가로 중심
+  const s = TW / X.fw, dy = cyWorld - X.cy * s, srcX = (X.ox || 0) + col * cw, srcY = (X.oy || 0) + row * ch;
+  const p = scaledPiece(X.img, `c${sh},${col},${row}`, srcX, srcY, cw, ch, s * PS), w = p.width / PS, h = p.height / PS;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
+  if (flip) { ctx.save(); ctx.translate(sx, 0); ctx.scale(-1, 1); ctx.drawImage(p, -cx * s, dy, w, h); ctx.restore(); }
+  else ctx.drawImage(p, sx - cx * s, dy, w, h);
+  ctx.imageSmoothingEnabled = false;
+  return true;
+}
+// 길: 이웃 길 방향(NW=1, NE=2, SE=4, SW=8) -> 시트 3 칸 (여러 장이면 칸 위치로 골라 섞음)
+// 길 그림 목록: [열, 행, 시트]. 시트 15(길122057)는 한 세트로 만든 길 (변 중앙 연결): 1행 직선, 2행 굽이, 3행 T자, 4행 십자·막다른 길
+// 방향 비트: NW=1, NE=2, SE=4, SW=8 (이웃 길이 있는 방향). 길이 맵 가장자리로 빠지는 한쪽 끝(1,2,4,8)은 직선으로 그림
+const ROAD3 = { 5: [[1,0,15]], 10: [[0,0,15],[2,0,15],[3,0,15]],
+  6: [[0,1,15]], 9: [[1,1,15]], 12: [[2,1,15]], 3: [[3,1,15]],
+  14: [[0,2,15]], 13: [[1,2,15]], 11: [[2,2,15]], 7: [[3,2,15]], 15: [[0,3,15]],
+  1: [[1,0,15]], 4: [[1,0,15]], 2: [[0,0,15],[2,0,15]], 8: [[0,0,15],[2,0,15]], 0: [[1,0,15]] };
+function tileArt(x, y) {                                 // 이 칸 윗면에 쓸 그림: {sh: 시트, s: [열,행], sflip: 좌우반전}
+  const at = (a, b) => (MAP[b] && MAP[b][a]) || null, isRoad = c => c !== null && 'DBSNE'.includes(c);
+  const sameX = c => at(x - 1, y) === c || at(x + 1, y) === c;       // 같은 글자가 x 방향 이웃에 있나 (벽 방향 결정)
+  switch (MAP[y][x]) {
+    case 'G': {
+      const wa = at(x + 1, y) === 'W', wb = at(x, y + 1) === 'W';     // 물이 오른쪽 아래 / 왼쪽 아래에 있으면 물가 그림
+      if (hAt(x, y) === 0) {
+        if (wa && wb) return { sh: 2, s: [0, 3] };
+        if (wa) return { sh: 2, s: [pick([0, 1, 2], x, y, 6), 1] };
+        if (wb) return { sh: 2, s: [pick([0, 1, 2], x, y, 6), 1], sflip: true };
+        if (at(x + 1, y + 1) === 'W') return { sh: 2, s: [0, 2] };
+      }
+      return { sh: 16, s: [rand(x, y, 7) < 0.08 ? 2 : [0, 1, 3][Math.floor(rand(x, y, 8) * 3)], 0] };   // 시트 16 풀 (3번째 칸은 들꽃)
+    }
+    case 'D': {
+      const m = (isRoad(at(x - 1, y)) ? 1 : 0) | (isRoad(at(x, y - 1)) ? 2 : 0) | (isRoad(at(x + 1, y)) ? 4 : 0) | (isRoad(at(x, y + 1)) ? 8 : 0);
+      const c = pick(ROAD3[m], x, y, 9); return { sh: c[2] || 10, s: [c[0], c[1]] };
+    }
+    case 'W': return { sh: 2, s: [Math.floor(rand(x, y, 5) * 4), 0] };
+    case 'F': return { sh: 5, s: pick([[0, 1], [1, 1]], x, y, 11) };
+    case 'T': return { sh: 5, s: pick([[0, 0], [1, 0], [2, 0]], x, y, 12) };
+    case 'M': return { sh: 5, s: pick([[0, 2], [1, 2], [2, 2]], x, y, 13) };
+    case 'K': return { sh: 9, s: [0, 0] };
+    case 'Z': return { sh: 5, s: [3, 1] };
+    case 'Y': return { sh: 5, s: [3, 3] };
+    case 'J': return { sh: 5, s: [2, 3] };
+    case 'X': return { sh: 6, s: pick([[0, 0], [1, 0]], x, y, 15), sflip: sameX('X') };
+    case 'N': return { sh: 6, s: [sameX('X') ? 0 : 1, 2] };
+    case 'P': return { sh: 6, s: [0, 1], sflip: sameX('P') };
+    case 'B': return { sh: 6, s: [0, 3], sflip: at(x, y - 1) === 'W' || at(x, y + 1) === 'W' };
+    case 'V': return { sh: 9, s: [0, 2] };
+    case 'A': return { sh: 9, s: [1, 2] };
+    case 'C': return { sh: 9, s: [2, 2] };
+    case 'U': return { sh: 9, s: [3, 2] };
+    case 'Q': return { sh: 9, s: [3, 3] };
+    case 'E': return slopeAxis(x, y) === 'x' ? { sh: 4, s: [2, 1] } : { sh: 4, s: [pick([0, 1, 3], x, y, 16), 1] };
+    case 'S': return slopeAxis(x, y) === 'x' ? { sh: 4, s: [2, 3] } : { sh: 4, s: [pick([0, 1], x, y, 17), 3] };
+  }
+  return { sh: 1, s: [0, 2] };
+}
+function drawMarks(x, y, t) {                            // 이동 범위(파랑)/공격 대상(빨강)/책략 대상 표시
+  const k = key(x, y), { sx, sy } = iso(x, y), top = sy - lift(x, y);
+  if (game.sel) {
+    const pulse = 0.35 + 0.1 * Math.sin(t / 200);
+    if (game.reach.has(k)) diamond(sx, top, `rgba(80,160,255,${pulse})`, 'rgba(160,210,255,0.8)');
+    if (game.atk.has(k)) diamond(sx, top, `rgba(255,60,60,${pulse})`, 'rgba(255,150,150,0.9)');
+  }
+  if (cmdActive() && game.cmd.mode === 'target' && game.cmd.targets.some(o => o.x === x && o.y === y)) {
+    const pulse = 0.4 + 0.15 * Math.sin(t / 150), ally = game.cmd.action.def.side === 'ally';
+    diamond(sx, top, ally ? `rgba(60,220,110,${pulse})` : `rgba(255,60,60,${pulse})`,
+      ally ? 'rgba(170,255,200,0.95)' : 'rgba(255,170,170,0.95)');
+  }
+}
+function drawTile(x, y) {
+  const c = MAP[y][x], h = hAt(x, y), { sx, sy } = iso(x, y), base = sy + TH / 2;   // base: 높이 0일 때 윗면 중심
+  const slope = isSlope(c) && slopeAxis(x, y);
+  if (!SHEETX[4].ok) { diamond(sx, sy - lift(x, y), TERRAIN[c].top[0]); return; }   // 그림이 아직 안 읽혔을 때
+  if (c === 'B' || c === 'K') { const a = tileArt(x, y); drawCell(a.sh, a.s[0], a.s[1], sx, base - (h - 1 + WATERH) * LEVEL, a.sflip); return; }   // 다리/여울: 물높이에 그림
+  for (let k = 1; k <= (slope ? h - 1 : h); k++) drawCell(4, Math.floor(rand(x, y, 20 + k) * 4), 0, sx, base - k * LEVEL);   // 절벽 블록 쌓기
+  if (c === 'G' && h > 0) return;                        // 높은 풀밭은 블록 윗면이 그대로 바닥
+  const a = tileArt(x, y);
+  drawCell(a.sh, a.s[0], a.s[1], sx, base - (c === 'W' ? WATERH : h) * LEVEL, a.sflip);   // 물은 반 단 높이
+}
+function drawTree(x, y) {                    // 숲 타일 위의 나무 (유닛 뒤/앞 정렬을 위해 별도)
+  const { sx, sy } = iso(x, y);
+  [[-9, 16], [8, 15], [0, 20]].forEach(([dx, dy], i) => {
+    const bx = sx + dx, by = sy + dy;
+    ctx.fillStyle = '#5a3a1e'; ctx.fillRect(bx - 1, by - 4, 3, 5);
+    ['#2d6e26', '#38832f', '#47983a'].forEach((c, n) => {
+      ctx.fillStyle = c;
+      const w = 9 - n * 2, y0 = by - 6 - n * 5;
+      ctx.beginPath();
+      ctx.moveTo(bx, y0 - 7); ctx.lineTo(bx + w, y0 + 2); ctx.lineTo(bx - w, y0 + 2);
+      ctx.closePath(); ctx.fill();
+    });
+  });
+}
+
+// ---------- 유닛 그리기 ----------
+function drawUnit(u) {
+  const { fx, fy: gy } = unitPos(u);
+  const { sx, sy } = iso(fx, gy);
+  const fy = sy + TH / 2 + 7 - lift(Math.round(fx), Math.round(gy));       // 발 위치
+  const img = hasChar(u);                                    // 캐릭터 그림이 있는 유닛
+  let barTop = u.hero ? 50 : 42;
+  if (!img) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(sx, fy - 2, 13, 5, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.globalAlpha = (u.moved && u.team === 'ally') ? 0.55 : 1;   // 행동 끝난 유닛은 흐리게
+  if (img) {
+    const S = CH[u.sh || 0], r = u.spr, c = u.face ?? 2, s = charScale(r);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
+    let img0 = S.img, key = `h${u.sh || 0},${r},${c}`;
+    if (u.anim && S.walk) {                                    // 걷는 동안(쉬는 순간 제외) 다리 벌린 그림을 칸마다 왼발/오른발 번갈아
+      const e = (game.now - u.anim.t0) / u.anim.per, w = Math.floor(e) % 2;
+      if ((e - Math.floor(e)) < STEP_GO && S.walk[w].ok) { img0 = S.walk[w]; key = `w${w},${u.sh || 0},${r},${c}`; }
+    }
+    const p = scaledPiece(img0, key, c * 288, r * 216, 288, 216, s * PS);
+    ctx.save(); ctx.translate(sx, fy - 2);
+    ctx.drawImage(p, -144 * s, -S.foot[r][c] * s, p.width / PS, p.height / PS);               // 발이 칸 중심에 오게
+    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+    barTop = (S.foot[r][c] - S.top[r][c]) * s + 6;
+  } else if (u.hero) drawSprite(HERO, PAL_ALLY, sx, fy, 2);
+  else drawSprite(SOLDIER, u.team === 'ally' ? PAL_ALLY : PAL_ENEMY, sx, fy, 2);
+  ctx.globalAlpha = 1;
+  // (맵 위 캐릭터 머리 위 체력/사기 게이지는 번잡해서 뺌: 체력은 하단 정보창에서 확인)
+}
+
+// ---------- 범위 하이라이트 ----------
+
+// ---------- 입력 (마우스/터치/키보드) ----------
+const BTN = { x: 540, y: 446, w: 88, h: 28 };    // 턴 종료 버튼
+function toCanvas(e) {
+  if (rotDeg) {                                  // 화면이 돌아가 있으면 회전을 거꾸로 풀어서 계산
+    const w = parseFloat(cv.style.width), h = parseFloat(cv.style.height);
+    const dx = e.clientX - innerWidth / 2, dy = e.clientY - innerHeight / 2;
+    const lx = rotDeg > 0 ? w / 2 + dy : w / 2 - dy;
+    const ly = rotDeg > 0 ? h / 2 - dx : h / 2 + dx;
+    return { px: lx * W / w, py: ly * 480 / h };
+  }
+  const r = cv.getBoundingClientRect();
+  return { px: (e.clientX - r.left) * W / r.width, py: (e.clientY - r.top) * 480 / r.height };
+}
+function tileAt(px, py) {                        // 화면 좌표 -> 타일 (앞쪽 타일 우선)
+  let hit = null;
+  for (let d = 0; d <= (N - 1) * 2; d++) {
+    for (let x = 0; x < N; x++) {
+      const y = d - x;
+      if (y < 0 || y >= N) continue;
+      const { sx, sy } = iso(x, y);
+      const dx = Math.abs(px - sx), dy = py - (sy - lift(x, y) + TH / 2);
+      if (dx / (TW / 2) + Math.abs(dy) / (TH / 2) <= 1) hit = { x, y };
+    }
+  }
+  return hit;
+}
+const inBtn = (px, py) => px >= BTN.x && px <= BTN.x + BTN.w && py >= BTN.y && py <= BTN.y + BTN.h;
+
+// ---------- 카메라 (롱프레스 확대 / 드래그 이동) ----------
+let VCX = 320, MCX = 320;
+let MW = 640;                                              // 맵이 보이는 폭 (오른쪽 부대 창이 열려 있으면 그만큼 뺌)
+const PANEL_W = 192;                                       // 오른쪽 부대 창(맵 밖) 폭
+const HANDLE = { w: 16, h: 56, y: 208 };                  // 부대 창 열기/닫기 손잡이                                  // 맵 영역 화면 중심 / 맵 중심(월드)
+const VCY = 240, MAPH = 480;
+const MAP_Y0 = OY - HMAX * LEVEL - 44, MAP_Y1 = OY + N * TH + 6, MCY = (MAP_Y0 + MAP_Y1) / 2;   // 맵의 세로 범위(월드)
+const ZOOM_2 = 2.0;                                        // 2단 확대 배율
+let FZ = 1;                                                // 전체 보기 배율 (layout에서 계산)
+const zoomOf = lv => lv === 0 ? FZ : lv === 1 ? Math.sqrt(FZ * ZOOM_2) : ZOOM_2;   // 0=전체, 1=1단(전체와 2단의 중간), 2=2단
+let zlv = 0;                                               // 현재 확대 단계
+const ZNAME = ['전체', '1단 확대', '2단 확대'];
+const ZOOM_MODES = [                                       // 설정: 확대 버튼/꾹 누르기로 오갈 단계
+  { id: 'two',     label: '2단 온리',      levels: [2],       desc: '항상 2단 확대 (확대/축소 버튼은 쓰지 않음)' },
+  { id: 'one_two', label: '1단 + 2단',     levels: [1, 2],    desc: '1단 확대와 2단 확대만 오감 (시작은 1단)' },
+  { id: 'all',     label: '전체 + 1단 + 2단', levels: [0, 1, 2], desc: '전체 -> 1단 -> 2단 -> 전체 순서로 오감 (시작은 전체)' },
+];
+const zoomLevels = () => (ZOOM_MODES.find(m => m.id === settings.zoomMode) || ZOOM_MODES[0]).levels;
+function initZoom() {                                      // 시작할 때 / 화면 크기가 바뀔 때: 허용된 첫 단계로 맞춤 (애니메이션 없이)
+  const lv = zoomLevels()[0], z = zoomOf(lv);
+  zlv = lv;
+  if (lv === 0) { Object.assign(cam, { z: FZ, tz: FZ, cx: MCX, cy: MCY, wx: MCX, wy: MCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY }); return; }
+  const s = iso(cursor.x, cursor.y), wy = s.sy - lift(cursor.x, cursor.y) + TH / 2;   // 시작 커서(관우) 자리를 가운데로
+  Object.assign(cam, { z, tz: z, wx: s.sx, wy, cx: s.sx, cy: wy, ax: VCX, ay: VCY, tax: VCX, tay: VCY });
+}
+function ensureZoomAllowed() {                             // 설정을 바꿨는데 지금 단계가 허용 밖이면 가장 가까운 허용 단계로
+  const L = zoomLevels();
+  if (L.includes(zlv)) return;
+  const target = L.reduce((a, b) => Math.abs(b - zlv) < Math.abs(a - zlv) ? b : a);
+  const f = focusScreen(); setZoom(target, f.px, f.py);
+}
+const cam = { z: 1, tz: 1, cx: VCX, cy: VCY, wx: VCX, wy: VCY, ax: VCX, ay: VCY, tax: VCX, tay: VCY };
+const ZBTN = { x: 440, y: 446, w: 88, h: 28 };           // 확대 단계 버튼
+const GBTN = { x: 356, y: 446, w: 76, h: 28 };            // 격자(칸 좌표) 보기 버튼
+const inZBtn = (px, py) => px >= ZBTN.x && px <= ZBTN.x + ZBTN.w && py >= ZBTN.y && py <= ZBTN.y + ZBTN.h;
+const toWorld = (px, py) => ({ px: (px - VCX) / cam.z + cam.cx, py: (py - VCY) / cam.z + cam.cy });
+const toScreen = (wx, wy) => ({ px: (wx - cam.cx) * cam.z + VCX, py: (wy - cam.cy) * cam.z + VCY });
+function setZoom(lv, sx, sy) {                           // 누른 지점(sx,sy)을 고정한 채 lv단계로 (0이면 끝에 전체 맵 위치로 정렬)
+  const w = toWorld(sx, sy), z = zoomOf(lv);
+  zlv = lv;
+  Object.assign(cam, { wx: w.px, wy: w.py, ax: sx, ay: sy, tz: z,
+    tax: lv === 0 ? VCX + (w.px - MCX) * z : sx, tay: lv === 0 ? VCY + (w.py - MCY) * z : sy });
+}
+function focusScreen() {                                 // 선택 유닛(없으면 커서)의 현재 화면 위치
+  const f = game.sel || cursor, { sx, sy } = iso(f.x, f.y);
+  return toScreen(sx, sy - lift(f.x, f.y) + TH / 2);
+}
+function toggleZoom() {                                  // 버튼: 설정에서 고른 단계들을 차례로 (선택 유닛 자리 기준)
+  const L = zoomLevels(); if (L.length < 2) return;
+  const f = focusScreen();
+  setZoom(L[(L.indexOf(zlv) + 1) % L.length], f.px, f.py);
+}
+function longPressZoom(px, py) {                          // 꾹 누르기: 가장 큰 단계 <-> 가장 작은 단계
+  const L = zoomLevels(); if (L.length < 2) return;
+  setZoom(zlv === L[L.length - 1] ? L[0] : L[L.length - 1], px, py);
+}
+function updateCam() {
+  const k = 0.2;
+  if (game.follow && game.phase === 'enemy' && zlv > 0) {   // 적 턴: 행동하는 적을 화면 가운데로 부드럽게 따라감 (배율 유지)
+    const f = game.follow, p = unitPos(f), s = iso(p.fx, p.fy);
+    const wx = s.sx, wy = s.sy - lift(f.x, f.y) + TH / 2, sp = toScreen(wx, wy);
+    Object.assign(cam, { wx, wy, ax: sp.px, ay: sp.py, tax: VCX, tay: VCY });
+  }
+  cam.z += (cam.tz - cam.z) * k;
+  cam.ax += (cam.tax - cam.ax) * k; cam.ay += (cam.tay - cam.ay) * k;
+  if (Math.abs(cam.tz - cam.z) < 0.003) { cam.z = cam.tz; cam.ax = cam.tax; cam.ay = cam.tay; }
+  cam.cx = cam.wx - (cam.ax - VCX) / cam.z;
+  cam.cy = cam.wy - (cam.ay - VCY) / cam.z;
+  const z = cam.z, x0 = MCX - N * TW / 2 - 100 / z, x1 = MCX + N * TW / 2 + 100 / z;   // 맵 밖으로 너무 나가지 않게 (앵커도 같이 보정)
+  const y0 = MAP_Y0 - 30 / z, y1 = MAP_Y1 + 30 / z;
+  const lx = x0 + VCX / z, hx = x1 - (MW - VCX) / z, ly = y0 + VCY / z, hy = y1 - (MAPH - VCY) / z;
+  const cx = lx > hx ? MCX : Math.max(lx, Math.min(hx, cam.cx));
+  const cy = ly > hy ? MCY : Math.max(ly, Math.min(hy, cam.cy));
+  cam.wx += cx - cam.cx; cam.wy += cy - cam.cy; cam.cx = cx; cam.cy = cy;
+}
+
+// ---------- 책략 / 도구 데이터 ----------
+// side: 대상 편(enemy/ally), range: 사거리(칸), heal/dmg: 회복/피해량, mp: 소비 MP
+const TACTICS = [
+  { id: 'fire', name: '화계', mp: 5, range: 3, side: 'enemy', power: 1.0, desc: '불을 질러 적을 공격 (방어 무시, 사거리 3)' },
+  { id: 'rally', name: '고무', mp: 6, range: 2, side: 'ally', morale: 30, desc: '아군 1명의 사기를 30 올림 (자신 포함, 사거리 2)' },
+  { id: 'heal', name: '치유', mp: 4, range: 2, side: 'ally',  heal: 40,    desc: '아군 1명의 HP를 40 회복 (자신 포함, 사거리 2)' },
+];
+const ITEMS = [
+  { id: 'herb',   name: '약초',   range: 1, side: 'ally',  heal: 40, desc: 'HP 40 회복 (자신/인접 아군)' },
+  { id: 'salve',  name: '금창약', range: 1, side: 'ally',  heal: 90, desc: 'HP 90 회복 (자신/인접 아군)' },
+  { id: 'powder', name: '화약통', range: 2, side: 'enemy', dmg: 30,  desc: '적에게 30 피해 (사거리 2)' },
+];
+game.items = { herb: 3, salve: 1, powder: 2 };           // 아군 공용 도구 수량
+
+// ---------- 지시 메뉴 (이동 후) ----------
+// 모드: 'menu'(지시 목록) → 'list'(책략/도구 목록) → 'target'(대상 선택)
+const CM = { x: 520, y: 50, w: 112, head: 26, ih: 34, gap: 4 };       // 메뉴 위치/크기 (화면 고정)
+const CM_BACK = { x: CM.x + 6, y: CM.y + 6, w: CM.w - 12, h: 34 };
+const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+function targetsFor(u, def) {                            // 책략/도구/공격의 대상 후보
+  const range = def.range || 1;
+  return units.filter(o => {
+    const d = dist(u, o);
+    if (def.side === 'enemy') return o.team !== u.team && d >= (def.min || 1) && d <= range;
+    return o.team === u.team && d <= range && (!def.heal || o.hp < o.max) && (!def.morale || o.morale < o.mmax);
+  });
+}
+const cmdTargets = u => targetsFor(u, { side: 'enemy', range: rngOf(u), min: minRngOf(u) });
+function openCmd(u, ox, oy) { game.cmd = { u, ox, oy, mode: 'menu', list: null, action: null, targets: [] }; }
+function cmdItems() {
+  const c = game.cmd, u = c.u;
+  return [
+    { id: 'attack', label: '공격', on: cmdTargets(u).length > 0 },
+    { id: 'tactic', label: '책략', on: !!(u.tactics && u.tactics.length) },
+    { id: 'item',   label: '도구', on: ITEMS.some(i => game.items[i.id] > 0) },
+    { id: 'wait',   label: '대기', on: true },
+    { id: 'cancel', label: c.ox === u.x && c.oy === u.y ? '취소' : '이동취소', on: true },
+  ];
+}
+function listEntries() {                                 // 책략/도구 목록 (회색 = 사용 불가)
+  const c = game.cmd, u = c.u;
+  if (c.list === 'tactic') {
+    return (u.tactics || []).map(id => TACTICS.find(t => t.id === id)).map(t => ({
+      def: t, kind: 'tactic', label: t.name, sub: `MP ${t.mp}`,
+      on: u.mp >= t.mp && targetsFor(u, t).length > 0,
+    }));
+  }
+  return ITEMS.map(i => ({
+    def: i, kind: 'item', label: i.name, sub: `x${game.items[i.id]}`,
+    on: game.items[i.id] > 0 && targetsFor(u, i).length > 0,
+  }));
+}
+const cmdItemRect = i => ({ x: CM.x + 6, y: CM.y + CM.head + i * (CM.ih + CM.gap), w: CM.w - 12, h: CM.ih });
+const LIST_EXTRA = 52;                                   // 목록 창은 메뉴보다 왼쪽으로 넓게
+const listRect = i => ({ x: CM.x - LIST_EXTRA + 6, y: CM.y + CM.head + i * (CM.ih + CM.gap), w: CM.w + LIST_EXTRA - 12, h: CM.ih });
+function cmdActive() { return game.cmd && !anyAnim(); }
+function finishCmd() { game.cmd.u.moved = true; game.cmd = null; deselect(); }
+function cancelCmd() {                                   // 이동 취소: 원래 자리로 돌아가 다시 선택
+  const c = game.cmd, u = c.u;
+  u.x = c.ox; u.y = c.oy; u.anim = null; game.cmd = null;
+  cursor.x = u.x; cursor.y = u.y;
+  select(u);
+}
+function cmdBack() {                                     // 한 단계 뒤로 (Esc/뒤로 버튼)
+  const c = game.cmd;
+  if (c.mode === 'target') c.mode = c.action && c.action.kind !== 'attack' ? 'list' : 'menu';
+  else if (c.mode === 'list') c.mode = 'menu';
+  else cancelCmd();
+}
+function calcDamage(a, d) {
+  const tdef = TERRAIN[MAP[d.y][d.x]].def;
+  return Math.max(1, Math.round((a.atk * moraleMul(a) - d.def * 0.5) * (1 - tdef / 100) * (0.9 + Math.random() * 0.2)));
+}
+function popup(d, text_, color, dy = 0, delay = 0) {
+  const { sx, sy } = iso(d.x, d.y);
+  game.fx.push({ x: sx, y: sy - lift(d.x, d.y) - 14 + dy, text: text_, color, t0: game.now + delay });
+}
+function applyDamage(d, dmg) {
+  d.hp = Math.max(0, d.hp - dmg);
+  d.morale = Math.max(0, d.morale - MORALE_LOSS);          // 공격받으면 사기 하락
+  popup(d, `-${dmg}`, d.team === 'ally' ? '#ff9a9a' : '#ffe9a0');
+  if (d.hp <= 0) units.splice(units.indexOf(d), 1);
+}
+function applyMorale(d, amount) {
+  const gain = Math.min(amount, d.mmax - d.morale);
+  d.morale += gain;
+  popup(d, `사기+${gain}`, '#8ac8ff');
+}
+function applyHeal(d, amount) {
+  const gain = Math.min(amount, d.max - d.hp);
+  d.hp += gain;
+  popup(d, `+${gain}`, '#9af0a0');
+}
+const hit = (a, d) => applyDamage(d, calcDamage(a, d));
+function doAttack(a, d) {
+  if (a.spr !== undefined) a.face = faceOf(d.x - a.x, d.y - a.y);        // 서로 마주 보기
+  if (d.spr !== undefined) d.face = faceOf(a.x - d.x, a.y - d.y);
+  const snap = battleSnap(a, d);
+  hit(a, d);
+  const xp = attackExp(a, d);
+  if (d.hp > 0 && dist(a, d) <= rngOf(d) && canCounter(d)) hit(d, a);   // 살아있고 반격 가능한 병종이면 반격
+  startBattle(snap);                                      // 싸우는 장면 (결과는 이미 계산됨, 장면은 그 결과를 보여줌)
+  gainExp(a, xp);
+  if (a.hp > 0) finishCmd(); else { game.cmd = null; deselect(); }
+}
+function doSkill(c, target) {                            // 책략/도구 사용 (반격 없음)
+  const { def, kind } = c.action, u = c.u;
+  if (kind === 'tactic') u.mp -= def.mp; else game.items[def.id]--;
+  if (def.morale) applyMorale(target, def.morale);
+  else if (def.heal) applyHeal(target, def.heal);
+  else applyDamage(target, def.dmg || Math.max(1, Math.round((u.atk * moraleMul(u) * def.power + 6) * (0.9 + Math.random() * 0.2))));
+  gainExp(u, (def.heal || def.morale) ? (kind === 'tactic' ? 10 : 4) : attackExp(u, target));
+  finishCmd();
+}
+function cmdPress(id) {
+  const c = game.cmd;
+  if (id === 'attack') { c.action = { kind: 'attack', def: { side: 'enemy' }, name: '공격', desc: rngOf(c.u) > 1 ? (minRngOf(c.u) > 1 ? `${minRngOf(c.u)}~${rngOf(c.u)}칸 거리의 적을 공격 (바로 옆은 못 침)` : `사거리 ${rngOf(c.u)}칸 안의 적을 공격`) : '인접한 적을 공격' }; c.targets = cmdTargets(c.u); c.mode = 'target'; }
+  else if (id === 'tactic' || id === 'item') { c.list = id; c.mode = 'list'; }
+  else if (id === 'wait') finishCmd();
+  else if (id === 'cancel') cancelCmd();
+}
+function startSkill(entry) {
+  const c = game.cmd;
+  c.action = { kind: entry.kind, def: entry.def, name: entry.def.name, desc: entry.def.desc };
+  c.targets = targetsFor(c.u, entry.def);
+  c.mode = 'target';
+}
+function cmdClick(px, py) {                              // 메뉴 버튼 클릭 (눌렀으면 true)
+  const c = game.cmd;
+  if (c.mode === 'target') {                             // 대상 선택 중: '뒤로' 버튼
+    if (inRect(CM_BACK, px, py)) { cmdBack(); return true; }
+    return false;
+  }
+  if (c.mode === 'list') {
+    const rows = listEntries();
+    for (let i = 0; i < rows.length; i++) {
+      if (inRect(listRect(i), px, py)) { if (rows[i].on) startSkill(rows[i]); return true; }
+    }
+    if (inRect(listRect(rows.length), px, py)) { cmdBack(); return true; }
+    return px >= CM.x - LIST_EXTRA && px <= CM.x + CM.w && py >= CM.y && py <= CM.y + CM.head + (rows.length + 1) * (CM.ih + CM.gap) + 6;
+  }
+  const items = cmdItems();
+  for (let i = 0; i < items.length; i++) {
+    if (inRect(cmdItemRect(i), px, py)) { if (items[i].on) cmdPress(items[i].id); return true; }
+  }
+  return px >= CM.x && px <= CM.x + CM.w && py >= CM.y && py <= CM.y + CM.head + 5 * (CM.ih + CM.gap) + 6;
+}
+function cmdTap(px, py) {                                // 맵을 짧게 탭: 대상 선택 모드에서만 의미 있음
+  const c = game.cmd;
+  if (c.mode !== 'target') return;
+  const w = toWorld(px, py), t = tileAt(w.px, w.py);
+  const target = t && c.targets.find(o => o.x === t.x && o.y === t.y);
+  if (!target) { cmdBack(); return; }
+  if (c.action.kind === 'attack') doAttack(c.u, target); else doSkill(c, target);
+}
+function drawFx(t) {                                     // 월드 위: 떠오르는 데미지/회복
+  game.fx = game.fx.filter(f => t - f.t0 < 1000);
+  for (const f of game.fx) {
+    const e = (t - f.t0) / 1000;
+    if (e < 0) continue;                                 // 지연 중
+    ctx.globalAlpha = 1 - e * e;
+    text(f.text, f.x, f.y - e * 22, 18, f.color, 'center');
+  }
+  ctx.globalAlpha = 1;
+}
+function menuButton(r, label, on, size = 16, sub = '') {
+  ctx.fillStyle = on ? '#1c1c50' : '#1a1a26'; ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = on ? '#e8c870' : '#4a4a5a'; ctx.lineWidth = 2; ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+  const col = on ? '#ffffff' : '#6a6a7a';
+  if (sub) { text(label, r.x + 10, r.y + r.h / 2, size, col); text(sub, r.x + r.w - 8, r.y + r.h / 2, 12, on ? '#9fd0ff' : '#5a5a6a', 'right'); }
+  else text(label, r.x + r.w / 2, r.y + r.h / 2, size, col, 'center');
+}
+function drawCmdMenu() {                                 // 화면 위: 우측 메뉴
+  if (!cmdActive()) return;
+  const c = game.cmd;
+  if (c.mode === 'target') {
+    panel(CM.x, CM.y, CM.w, 52);
+    menuButton(CM_BACK, '뒤로', true, 15);
+    return;
+  }
+  if (c.mode === 'list') {
+    const rows = listEntries();
+    panel(CM.x - LIST_EXTRA, CM.y, CM.w + LIST_EXTRA, CM.head + (rows.length + 1) * (CM.ih + CM.gap) + 6);
+    text(c.list === 'tactic' ? '책략' : '도구', CM.x + (CM.w - LIST_EXTRA) / 2, CM.y + 17, 14, '#ffe9a0', 'center');
+    rows.forEach((r, i) => menuButton(listRect(i), r.label, r.on, 15, r.sub));
+    menuButton(listRect(rows.length), '뒤로', true, 15);
+    return;
+  }
+  const items = cmdItems();
+  panel(CM.x, CM.y, CM.w, CM.head + items.length * (CM.ih + CM.gap) + 6);
+  text('지시', CM.x + CM.w / 2, CM.y + 17, 14, '#ffe9a0', 'center');
+  items.forEach((it, i) => menuButton(cmdItemRect(i), it.label, it.on));
+}
+
+// ---------- 설정 ----------
+const FOLLOW_MODES = [
+  { id: 'off',       label: '이동 안 함',          desc: '화면 그대로 두고 캐릭터만 선택 (이동할 칸을 바로 누르기 편함)' },
+  { id: 'offscreen', label: '화면 밖일 때만 이동', desc: '선택한 캐릭터가 화면 밖이면 그쪽으로 이동' },
+  { id: 'center',    label: '항상 중앙으로 이동',  desc: '선택한 캐릭터를 화면 중앙으로 가져옴' },
+];
+const SOUND_MODES = [
+  { id: 'on',  label: '켜짐',   desc: '효과음이 나옴 (폰이 무음 모드면 안 들릴 수 있음)' },
+  { id: 'low', label: '작게',   desc: '효과음이 작게 나옴' },
+  { id: 'off', label: '꺼짐',   desc: '효과음 없음' },
+];
+const ORIENT_MODES = [
+  { id: 'auto',  label: '폰 회전을 따름',          desc: '폰을 직접 가로로 돌려야 가로 화면이 됩니다' },
+  { id: 'left',  label: '가로로 돌리기 (폰 왼쪽으로)',  desc: '세로로 들고 있어도 게임만 가로로 보여요. 폰을 왼쪽으로 눕혀 잡으세요' },
+  { id: 'right', label: '가로로 돌리기 (폰 오른쪽으로)', desc: '세로로 들고 있어도 게임만 가로로 보여요. 폰을 오른쪽으로 눕혀 잡으세요' },
+];
+const settings = { follow: 'off', orient: 'auto', zoomMode: 'two', panel: true, sound: 'on' };   // zoomMode: 확대 단계를 어떻게 쓸지 (기본: 2단 온리)
+try { Object.assign(settings, JSON.parse(localStorage.getItem('srpgSettings') || '{}')); } catch (e) {}
+const saveSettings = () => { try { localStorage.setItem('srpgSettings', JSON.stringify(settings)); } catch (e) {} };
+const ui = { settingsOpen: false, infoPage: 0, listTab: 0, listOff: [0, 0], infoOpen: false };   // infoOpen: 캐릭터를 눌렀을 때 뜨는 정보창   // listTab: 0 아군 / 1 적군
+const SBTN = { x: 556, y: 8, w: 78, h: 28 };                       // 설정 버튼
+const SPANEL = { x: 100, y: 24, w: 440, h: 432 };                  // 설정 창
+const SZOOM = { x: 120, y: 92, w: 400, h: 34 };                   // 확대 단계 사용 방식 버튼
+const SFOLLOW = { x: 120, y: 166, w: 400, h: 34 };                 // 화면 이동 모드 버튼
+const SORIENT = { x: 120, y: 240, w: 400, h: 34 };                 // 화면 방향 버튼
+const SSOUND = { x: 120, y: 314, w: 400, h: 34 };                 // 효과음 버튼
+const SCLOSE = { x: 330, y: 404, w: 100, h: 30 };
+const SMENU = { x: 210, y: 404, w: 100, h: 30 };                   // 메뉴로 나가기 버튼                  // 닫기 버튼
+const inRect = (r, px, py) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+function settingRow(label, rect, mode, y) {                        // 라벨 + 선택 버튼 + 설명 한 줄
+  text(label, rect.x, rect.y - 12, 13, '#c8c8ff');
+  ctx.fillStyle = '#1c1c50'; ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.strokeStyle = '#ffe650'; ctx.lineWidth = 2; ctx.strokeRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
+  text('◀  ' + mode.label + '  ▶', W / 2, rect.y + rect.h / 2, 15, '#ffffff', 'center');
+  text(mode.desc, W / 2, rect.y + rect.h + 14, 11, '#cfd3ff', 'center', false);
+}
+function drawSettings() {
+  ctx.fillStyle = '#10243a'; ctx.fillRect(SBTN.x, SBTN.y, SBTN.w, SBTN.h);
+  ctx.strokeStyle = '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(SBTN.x + 1, SBTN.y + 1, SBTN.w - 2, SBTN.h - 2);
+  text('설정', SBTN.x + SBTN.w / 2, SBTN.y + SBTN.h / 2, 14, '#cfeaff', 'center');
+  if (!ui.settingsOpen) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, 480);
+  panel(SPANEL.x, SPANEL.y, SPANEL.w, SPANEL.h);
+  text('설정', W / 2, 46, 18, '#ffe9a0', 'center');
+  text('(항목을 누르면 다음 선택지로 바뀝니다)', W / 2, 66, 11, '#8a8ab0', 'center', false);
+  settingRow('확대 단계 사용 방식', SZOOM, ZOOM_MODES.find(f => f.id === settings.zoomMode));
+  settingRow('메뉴로 캐릭터 선택할 때 화면 (확대 중)', SFOLLOW, FOLLOW_MODES.find(f => f.id === settings.follow));
+  settingRow('화면 방향', SORIENT, ORIENT_MODES.find(f => f.id === settings.orient));
+  settingRow('효과음', SSOUND, SOUND_MODES.find(f => f.id === settings.sound) || SOUND_MODES[0]);
+  ctx.fillStyle = '#3a2a10'; ctx.fillRect(SCLOSE.x, SCLOSE.y, SCLOSE.w, SCLOSE.h);
+  ctx.strokeStyle = '#e8c870'; ctx.strokeRect(SCLOSE.x + 1, SCLOSE.y + 1, SCLOSE.w - 2, SCLOSE.h - 2);
+  text('닫기', SCLOSE.x + SCLOSE.w / 2, SCLOSE.y + SCLOSE.h / 2, 14, '#ffe9a0', 'center');
+  ctx.fillStyle = '#2a1a3a'; ctx.fillRect(SMENU.x, SMENU.y, SMENU.w, SMENU.h);
+  ctx.strokeStyle = '#b89ae8'; ctx.strokeRect(SMENU.x + 1, SMENU.y + 1, SMENU.w - 2, SMENU.h - 2);
+  text('메뉴로', SMENU.x + SMENU.w / 2, SMENU.y + SMENU.h / 2, 14, '#e8dcff', 'center');
+}
+function settingsClick(px, py) {                                   // 설정 창이 열려 있을 때의 클릭
+  const next = (list, cur) => list[(list.findIndex(f => f.id === cur) + 1) % list.length].id;
+  if (inRect(SZOOM, px, py)) { settings.zoomMode = next(ZOOM_MODES, settings.zoomMode); saveSettings(); ensureZoomAllowed(); }
+  else if (inRect(SFOLLOW, px, py)) { settings.follow = next(FOLLOW_MODES, settings.follow); saveSettings(); }
+  else if (inRect(SORIENT, px, py)) { settings.orient = next(ORIENT_MODES, settings.orient); saveSettings(); layout(); }
+  else if (inRect(SSOUND, px, py)) { settings.sound = next(SOUND_MODES, settings.sound); saveSettings(); sfx('tick'); }
+  else if (inRect(SMENU, px, py)) location.href = 'index.html';
+  else if (inRect(SCLOSE, px, py) || !inRect(SPANEL, px, py)) ui.settingsOpen = false;
+}
+
+// ---------- 좌측 캐릭터 선택 메뉴 ----------
+// ---------- 오른쪽 부대 목록 (아군/적군 탭) ----------
+// 전투에서 쓰러진 유닛은 units 배열에서 빠지지만 allUnits에는 남아서 "전투이탈"로 표시됨
+const allUnits = units.slice();
+const allies = () => units.filter(u => u.team === 'ally');
+const LIST = { w: 182, y: 44, tabH: 24, rowH: 34, gap: 2, vis: 10 };          // vis: 한 화면에 보이는 줄 수 (넘으면 스크롤)
+const listX = () => W - LIST.w - 6;
+const listUnits = () => { const L = allUnits.filter(u => u.team === (ui.listTab ? 'enemy' : 'ally')); return [...L.filter(u => units.includes(u)), ...L.filter(u => !units.includes(u))]; };   // 전투이탈은 맨 아래로 (나머지 순서는 그대로)
+const LIST_STEP = LIST.rowH + LIST.gap;
+const listScrolls = () => listUnits().length > LIST.vis;
+const listMaxOff = () => Math.max(0, (listUnits().length - LIST.vis) * LIST_STEP);
+const listOff = () => Math.max(0, Math.min(listMaxOff(), ui.listOff[ui.listTab ? 1 : 0]));
+const listTop = () => LIST.y + LIST.tabH + 2;             // 줄이 시작되는 y
+const listViewH = () => Math.min(listUnits().length, LIST.vis) * LIST_STEP;
+const listTabRect = i => ({ x: listX() + i * (LIST.w / 2), y: LIST.y, w: LIST.w / 2, h: LIST.tabH });
+const listRowRect = i => ({ x: listX(), y: listTop() + i * LIST_STEP - listOff(), w: LIST.w - (listScrolls() ? 10 : 0), h: LIST.rowH });
+const listShown = () => settings.panel && !game.cmd;                        // 지시 메뉴가 같은 자리에 뜨는 동안엔 숨김
+const inList = (px, py) => listShown() && px >= listX() - 2 && px <= listX() + LIST.w + 2 && py >= listTop() && py <= listTop() + listViewH();
+function listScrollBy(d) { const k = ui.listTab ? 1 : 0; ui.listOff[k] = Math.max(0, Math.min(listMaxOff(), ui.listOff[k] + d)); }
+function listHit(px, py) {                                // {tab: n} 또는 {unit: u} 또는 null
+  if (!listShown()) return null;
+  for (let i = 0; i < 2; i++) { const r = listTabRect(i); if (inRect(r, px, py)) return { tab: i }; }
+  if (!inList(px, py)) return null;
+  const rows = listUnits();
+  for (let i = 0; i < rows.length; i++) { const r = listRowRect(i); if (inRect(r, px, py)) return { unit: rows[i] }; }
+  return null;
+}
+function pickFromRoster(u) {                             // 메뉴에서 캐릭터 선택
+  if (anyAnim() || game.cmd || game.phase !== 'player') return;
+  cursor.x = u.x; cursor.y = u.y; ui.infoOpen = true;
+  const { sx, sy } = iso(u.x, u.y);
+  if (zlv > 0 && settings.follow !== 'off') {          // 설정에 따라 그 캐릭터 쪽으로 이동
+    const wx = sx, wy = sy - lift(u.x, u.y) + TH / 2, sp = toScreen(wx, wy);
+    const outside = sp.px < 40 || sp.px > W - 200 || sp.py < 50 || sp.py > 430;
+    if (settings.follow === 'center' || outside) Object.assign(cam, { wx, wy, tax: VCX, tay: VCY });
+  }
+  if (u.team !== 'ally') return;                         // 적은 위치만 보여 줌 (정보창)
+  if (u.moved) return;                                   // 행동 끝난 유닛은 정보만 보기
+  if (game.sel === u) { deselect(); return; }
+  deselect(); select(u);
+}
+function drawList() {                                    // 오른쪽 부대 목록: 이름 / 체력(숫자+게이지) / 쓰러진 유닛은 '전투이탈'
+  if (!listShown()) return;
+  drawHandle();
+  const rows = listUnits(), X = listX();
+  ctx.fillStyle = 'rgba(10,12,32,0.82)'; ctx.fillRect(X - 2, LIST.y - 2, LIST.w + 4, LIST.tabH + 4 + listViewH() + 2);
+  for (let i = 0; i < 2; i++) {                           // 탭: 아군 / 적군 (살아있는 수/전체)
+    const r = listTabRect(i), on = (ui.listTab || 0) === i, team = i ? 'enemy' : 'ally';
+    const all = allUnits.filter(u => u.team === team), alive = all.filter(u => units.includes(u)).length;
+    ctx.fillStyle = on ? (i ? '#5a2222' : '#22406a') : '#14143a'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = on ? '#ffe650' : '#5a5a6a'; ctx.lineWidth = 2; ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    text(`${i ? '적군' : '아군'} ${alive}/${all.length}`, r.x + r.w / 2, r.y + r.h / 2, 13, on ? '#ffe9a0' : '#9a9aaa', 'center');
+  }
+  ctx.save(); ctx.beginPath(); ctx.rect(X - 2, listTop(), LIST.w + 4, listViewH()); ctx.clip();   // 보이는 줄만
+  rows.forEach((u, i) => {
+    const r = listRowRect(i), dead = !units.includes(u), on = game.sel === u || (!dead && cursor.x === u.x && cursor.y === u.y && !game.sel && false);
+    ctx.fillStyle = on ? '#2a2a60' : '#14143a'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = on ? '#ffe650' : (dead ? '#4a3a3a' : (u.team === 'ally' ? '#e8c870' : '#b86a6a')); ctx.lineWidth = 2;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    ctx.globalAlpha = dead ? 0.35 : (u.moved && u.team === 'ally' ? 0.6 : 1);
+    if (hasChar(u)) drawCharHead(u, r.x + 5, r.y + 3, 28);
+    ctx.globalAlpha = 1;
+    text(u.name, r.x + 38, r.y + 12, 12, dead ? '#8a8a9a' : '#ffe9a0');
+    if (!dead) { const nw = ctx.measureText(u.name).width; text(`Lv${u.lv}`, r.x + 38 + nw + 6, r.y + 12, 10, '#9a9ad0', 'left', false); }
+    if (dead) { text('전투이탈', r.x + r.w - 6, r.y + 12, 12, '#ff4a4a', 'right'); return; }
+    text(`${Math.round(u.hp)}/${u.max}`, r.x + r.w - 6, r.y + 12, 11, '#ffffff', 'right', false);
+    const gx = r.x + 38, gw = r.w - 38 - 8, ratio = Math.max(0, u.hp) / u.max;
+    ctx.fillStyle = '#4a1a1a'; ctx.fillRect(gx, r.y + 21, gw, 7);
+    ctx.fillStyle = ratio > 0.5 ? '#3ac84a' : ratio > 0.25 ? '#e0c030' : '#d83a3a';
+    ctx.fillRect(gx, r.y + 21, Math.round(gw * ratio), 7);
+    if (u.team === 'ally') {                               // 경험치 가는 바 (100이 되면 레벨업)
+      ctx.fillStyle = '#3a2a10'; ctx.fillRect(gx, r.y + 30, gw, 3);
+      ctx.fillStyle = '#ffd070'; ctx.fillRect(gx, r.y + 30, Math.round(gw * Math.min(1, u.exp / 100)), 3);
+    }
+  });
+  ctx.restore();
+  if (listScrolls()) {                                     // 스크롤바 (줄이 10명을 넘을 때)
+    const bx = X + LIST.w - 7, vh = listViewH(), th = Math.max(24, vh * LIST.vis / rows.length);
+    ctx.fillStyle = '#2a2a48'; ctx.fillRect(bx, listTop(), 6, vh);
+    ctx.fillStyle = '#e8c870'; ctx.fillRect(bx, listTop() + (vh - th) * (listOff() / listMaxOff()), 6, th);
+  }
+}
+
+// ---------- 입력 ----------
+const LONG_MS = 380, TAP_MS = 280;                        // 꾹 누르기 기준 / 탭 인정 최대 시간
+let press = null;                                        // 현재 누르고 있는 손가락/마우스
+function tapAt(px, py) {                                 // 짧게 탭: 선택/이동/공격
+  if (anyAnim() || game.phase !== 'player') return;
+  if (game.cmd) { cmdTap(px, py); return; }
+  const w = toWorld(px, py), t = tileAt(w.px, w.py);
+  if (!t) { deselect(); ui.infoOpen = false; return; }
+  cursor.x = t.x; cursor.y = t.y;
+  const u0 = unitAt(t.x, t.y);
+  confirmAt(t.x, t.y);
+  ui.infoOpen = !!game.sel || !!game.cmd || !!(u0 && u0.team !== 'ally' && units.includes(u0));   // 선택 중이거나 적을 확인할 때만 정보창, 선택이 없으면 닫힘
+}
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  audioCtx();                                            // 첫 터치에서 소리 켜짐
+  const { px, py } = toCanvas(e);
+  if (game.battle) { game.battle = null; return; }        // 싸우는 장면은 탭하면 건너뜀
+  if (ui.settingsOpen) { settingsClick(px, py); return; }
+  if (inRect(SBTN, px, py)) { ui.settingsOpen = true; return; }
+  if (!game.cmd && inRect(handleRect(), px, py)) { settings.panel = !settings.panel; saveSettings(); return; }   // 부대 창 열기/닫기
+  if (gameOver()) { location.reload(); return; }          // 결과 화면: 탭하면 다시 시작
+  if (inRect(GBTN, px, py)) { ui.grid = !ui.grid; return; }
+  if (game.phase !== 'player') { if (inZBtn(px, py)) toggleZoom(); return; }
+  if (cmdActive() && cmdClick(px, py)) { sfx('tick'); return; }
+  if (inBtn(px, py)) { if (!anyAnim()) endTurn(); return; }
+  if (inZBtn(px, py)) { toggleZoom(); return; }
+  if (ui.infoOpen && px >= INFO.x && px <= INFO.x + INFO.w && py >= INFO.y && py <= INFO.y + INFO.h) {     // 정보창: ✕ 닫기 / 그 밖은 기본 <-> 능력치
+    if (px >= INFO.x + INFO.w - 32 && py <= INFO.y + 28) ui.infoOpen = false; else ui.infoPage ^= 1;
+    return;
+  }
+  const lh = listHit(px, py);                              // 오른쪽 부대 목록: 탭 전환 / 유닛 선택
+  if (lh) { if (lh.tab !== undefined) ui.listTab = lh.tab; else ui.lp = { py, off0: ui.listOff[ui.listTab ? 1 : 0], unit: lh.unit, moved: false }; return; }   // 줄은 떼는 순간 선택 (끌면 스크롤)
+  if (inPanel(px)) return;                               // 부대 창 위를 눌렀을 땐 뒤의 맵이 반응하지 않음
+  press = { px, py, lx: px, ly: py, moved: false, long: false, t0: performance.now() };
+  press.timer = setTimeout(() => {                       // 꾹 누르기: 확대/축소
+    if (!press || press.moved) return;
+    press.long = true;
+    longPressZoom(press.px, press.py);                   // 꾹 누르기: 설정에 따라 확대/축소
+    if (navigator.vibrate) navigator.vibrate(15);
+  }, LONG_MS);
+});
+cv.addEventListener('pointermove', e => {
+  const { px, py } = toCanvas(e);
+  if (ui.lp) {                                           // 목록 위에서 끌기 = 스크롤
+    if (Math.abs(py - ui.lp.py) > 6) ui.lp.moved = true;
+    if (ui.lp.moved) ui.listOff[ui.listTab ? 1 : 0] = Math.max(0, Math.min(listMaxOff(), ui.lp.off0 - (py - ui.lp.py)));
+    return;
+  }
+  if (!press) {                                          // 마우스 호버
+    if (inPanel(px)) return;
+    const w = toWorld(px, py), t = tileAt(w.px, w.py);
+    if (t) { cursor.x = t.x; cursor.y = t.y; }
+    return;
+  }
+  if (!press.moved && Math.hypot(px - press.px, py - press.py) > 8) {
+    press.moved = true; clearTimeout(press.timer);
+  }
+  if (press.moved && zlv > 0) {                       // 확대 중 드래그 = 화면 이동
+    cam.wx -= (px - press.lx) / cam.z; cam.wy -= (py - press.ly) / cam.z;
+  }
+  press.lx = px; press.ly = py;
+});
+function endPress(e, cancel) {
+  if (!press) return;
+  clearTimeout(press.timer);
+  const short = performance.now() - press.t0 < TAP_MS;    // 길게 눌렀다 뗀 건 탭(선택)이 아님
+  if (!cancel && !press.moved && !press.long && short) tapAt(press.px, press.py);
+  press = null;
+}
+function endListPress(cancel) {
+  const lp = ui.lp; ui.lp = null;
+  if (lp && !cancel && !lp.moved && units.includes(lp.unit)) pickFromRoster(lp.unit);
+}
+cv.addEventListener('pointerup', e => { endListPress(false); endPress(e, false); });
+cv.addEventListener('wheel', e => {                      // 마우스 휠로 목록 스크롤
+  const { px, py } = toCanvas(e);
+  if (inList(px, py)) { e.preventDefault(); listScrollBy(e.deltaY); }
+}, { passive: false });
+cv.addEventListener('pointercancel', e => { endListPress(true); endPress(e, true); });
+cv.addEventListener('contextmenu', e => { e.preventDefault(); if (!press || !press.long) deselect(); });
+document.addEventListener('selectstart', e => e.preventDefault());
+document.addEventListener('dragstart', e => e.preventDefault());
+cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });   // iOS 롱프레스 돋보기/선택 방지
+
+function confirmAt(x, y) {                       // 클릭/Enter 공통 동작
+  if (game.cmd || game.phase !== 'player') return;
+  const u = unitAt(x, y);
+  if (game.sel) {
+    const node = game.reach.get(key(x, y));
+    if (node && (!u || u === game.sel)) {
+      if (u === game.sel) { const s0 = game.sel; deselect(); openCmd(s0, s0.x, s0.y); }   // 제자리에서 지시 메뉴
+      else moveUnit(game.sel, node);
+      return;
+    }
+    deselect();
+  }
+  if (u && u.team === 'ally' && !u.moved) select(u);
+}
+window.addEventListener('keydown', e => {
+  if (anyAnim() || game.phase !== 'player') return;
+  const k = e.key;
+  const mv = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+               w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] }[k];
+  if (mv) {
+    cursor.x = Math.max(0, Math.min(N - 1, cursor.x + mv[0]));
+    cursor.y = Math.max(0, Math.min(N - 1, cursor.y + mv[1]));
+    e.preventDefault();
+  } else if (k === 'Enter' || k === ' ') { confirmAt(cursor.x, cursor.y); e.preventDefault(); }
+  else if (k === 'Escape') {
+    if (ui.settingsOpen) ui.settingsOpen = false;
+    else if (game.cmd) cmdBack();
+    else deselect();
+  }
+  else if (k === 't' || k === 'T') endTurn();
+});
+
+// ---------- 커서 ----------
+function drawCursor(t) {
+  const { sx, sy } = iso(cursor.x, cursor.y);
+  const top = sy - lift(cursor.x, cursor.y);
+  const a = 0.6 + 0.4 * Math.sin(t / 180);
+  diamond(sx, top, `rgba(255,230,80,${0.18 * a})`);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(255,230,80,${a})`;
+  ctx.beginPath();
+  ctx.moveTo(sx, top + 1); ctx.lineTo(sx + TW/2 - 1, top + TH/2);
+  ctx.lineTo(sx, top + TH - 1); ctx.lineTo(sx - TW/2 + 1, top + TH/2);
+  ctx.closePath(); ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+function drawGridBtn() {
+  ctx.fillStyle = ui.grid ? '#3a3a10' : '#10243a'; ctx.fillRect(GBTN.x, GBTN.y, GBTN.w, GBTN.h);
+  ctx.strokeStyle = ui.grid ? '#ffe650' : '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(GBTN.x + 1, GBTN.y + 1, GBTN.w - 2, GBTN.h - 2);
+  text(ui.grid ? '격자 끄기' : '격자 켜기', GBTN.x + GBTN.w / 2, GBTN.y + GBTN.h / 2, 14, ui.grid ? '#fff2a0' : '#cfeaff', 'center');
+}
+function drawGridCell(x, y) {                           // 칸 테두리 + 좌표(확대했을 때만)
+  const { sx, sy } = iso(x, y), top = sy - lift(x, y);
+  diamond(sx, top, null, 'rgba(255,255,255,0.7)');
+  if (cam.z >= 1) text(x + ',' + y, sx, top + TH / 2, 9, '#ffff80', 'center');
+}
+function drawZoomBtn() {
+  ctx.fillStyle = '#10243a'; ctx.fillRect(ZBTN.x, ZBTN.y, ZBTN.w, ZBTN.h);
+  ctx.strokeStyle = '#7ab8e8'; ctx.lineWidth = 2; ctx.strokeRect(ZBTN.x + 1, ZBTN.y + 1, ZBTN.w - 2, ZBTN.h - 2);
+  text(ZNAME[zlv], ZBTN.x + ZBTN.w / 2, ZBTN.y + ZBTN.h / 2, 14, zoomLevels().length < 2 ? '#6a7a8a' : '#cfeaff', 'center');   // 한 단계만 쓰는 설정이면 흐리게
+}
+
+// ---------- UI ----------
+const FONT = "'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif";
+function panel(x, y, w, h) {
+  ctx.fillStyle = '#14143a'; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#e8c870'; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.strokeStyle = '#7a6430'; ctx.lineWidth = 1; ctx.strokeRect(x + 4.5, y + 4.5, w - 9, h - 9);
+  ctx.fillStyle = '#e8c870';                   // 모서리 장식
+  [[x+2,y+2],[x+w-6,y+2],[x+2,y+h-6],[x+w-6,y+h-6]].forEach(([a,b]) => ctx.fillRect(a, b, 4, 4));
+}
+function text(s, x, y, size, color, align = 'left', bold = true) {
+  ctx.font = `${bold ? 'bold ' : ''}${size}px ${FONT}`;
+  ctx.fillStyle = '#000'; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillText(s, x + 1, y + 1);
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+function textWrap(s, x, y, size, color, maxW, lh) {       // maxW 폭을 넘으면 줄바꿈해서 그림
+  ctx.font = `${size}px ${FONT}`;
+  let line = '', row = 0;
+  for (const ch of s) {
+    if (ctx.measureText(line + ch).width > maxW) { text(line, x, y + row * lh, size, color, 'left', false); line = ch.trim() ? ch : ''; row++; }
+    else line += ch;
+  }
+  if (line) text(line, x, y + row * lh, size, color, 'left', false);
+}
+function hpBar(x, y, w, hp, max) {
+  ctx.fillStyle = '#000'; ctx.fillRect(x - 1, y - 1, w + 2, 10);
+  ctx.fillStyle = '#4a1a1a'; ctx.fillRect(x, y, w, 8);
+  const r = hp / max;
+  ctx.fillStyle = r > 0.5 ? '#3ac84a' : r > 0.25 ? '#e0c030' : '#d83a3a';
+  ctx.fillRect(x, y, Math.round(w * r), 8);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(x, y, Math.round(w * r), 2);
+}
+function unitAt(x, y) { return units.find(u => u.x === x && u.y === y); }
+
+function drawToast() {                                   // 레벨업/군량 알림 (한 번에 하나씩)
+  if (!game.toast && game.toasts.length) game.toast = { msg: game.toasts.shift(), t0: game.now };
+  if (!game.toast) return;
+  const e = game.now - game.toast.t0;
+  if (e > 2800) { game.toast = null; return; }
+  ctx.globalAlpha = e > 2400 ? (2800 - e) / 400 : 1;
+  const w = Math.min(W - 40, 440);
+  panel(W / 2 - w / 2, 90, w, 34); text(game.toast.msg, W / 2, 107, 13, '#ffe9a0', 'center');
+  ctx.globalAlpha = 1;
+}
+function attrRow(label, x, y, v, col) {                  // 능력치 한 줄: 이름 + 바 + 숫자
+  text(label, x, y, 13, '#c8c8ff');
+  ctx.fillStyle = '#000'; ctx.fillRect(x + 31, y - 5, 46, 10);
+  ctx.fillStyle = '#2a2a4a'; ctx.fillRect(x + 32, y - 4, 44, 8);
+  ctx.fillStyle = col; ctx.fillRect(x + 32, y - 4, Math.round(44 * Math.min(v, 100) / 100), 8);
+  text(String(v), x + 82, y, 12, '#ffffff');
+}
+const INFO = { x: 6, y: 338, w: 470, h: 102 };                   // 하단 정보 패널 (탭하면 기본/능력치 전환)
+function drawBanner() {                                  // 적 턴 / 승리 / 패배 안내
+  const over = gameOver(), cx = W / 2;
+  const bn = game.banner;
+  if (bn && !over) {                                     // 턴 안내: 화면 가운데에 크게 떴다가 서서히 사라짐
+    const age = game.now - bn.t0, DUR = 1500;
+    if (age >= DUR) game.banner = null;
+    else {
+      const a = Math.max(0, Math.min(1, age / 160, (DUR - age) / 450)), y = 170;
+      ctx.save(); ctx.globalAlpha = a;
+      const g = ctx.createLinearGradient(0, y - 50, 0, y + 50);
+      g.addColorStop(0, 'rgba(8,10,26,0)'); g.addColorStop(0.2, 'rgba(8,10,26,0.85)'); g.addColorStop(0.8, 'rgba(8,10,26,0.85)'); g.addColorStop(1, 'rgba(8,10,26,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, y - 50, W, 100);
+      ctx.fillStyle = bn.color; ctx.fillRect(0, y - 34, W, 2); ctx.fillRect(0, y + 32, W, 2);    // 위아래 가는 줄
+      text(bn.text, cx, y - 4, 52 + (1 - Math.min(1, age / 220)) * 14, bn.color, 'center');
+      if (bn.sub) text(bn.sub, cx, y + 24, 15, '#ffffff', 'center', false);
+      ctx.restore();
+    }
+  }
+  if (game.phase === 'player' || !over) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, 480);
+  panel(cx - 200, 150, 400, 150);
+  text(game.phase === 'won' ? '승리!' : '패배...', cx, 195, 40, game.phase === 'won' ? '#ffe9a0' : '#ff9a9a', 'center');
+  text(game.why, cx, 242, 15, '#ffffff', 'center');
+  text('화면을 누르면 다시 시작', cx, 276, 13, '#cfd3ff', 'center', false);
+}
+function drawUI() {
+  // 상단 타이틀 패널
+  panel(W / 2 - 150, 6, 300, 36);
+  text(CUSTOM ? CUSTOM.name : '관우의 전투', W / 2, 25, 20, '#ffe9a0', 'center');
+
+  // 하단 정보 패널
+  // 힌트 + 턴 종료 버튼
+  const hint = game.cmd ? (game.cmd.mode === 'target' ? `${game.cmd.action.name}: ${game.cmd.action.desc} — 대상 칸을 누르세요  ·  다른 곳 탭: 뒤로`
+                  : game.cmd.mode === 'list' ? '사용할 항목을 선택하세요 (회색: 사용 불가)'
+                  : '오른쪽 메뉴에서 지시를 선택하세요')
+      : game.sel ? '파란 칸: 이동  ·  빨간 칸: 공격 가능한 적  ·  Esc/우클릭: 취소'
+                : '오른쪽 목록/아군 탭: 선택  ·  ' + (zoomLevels().length > 1 ? '꾹 누르기: 확대/축소  ·  ' : '') + '확대 중 드래그: 이동';
+  textWrap(hint, 12, 54, 12, '#cfd3ff', W - 220, 15);
+  ctx.fillStyle = '#3a2a10'; ctx.fillRect(BTN.x, BTN.y, BTN.w, BTN.h);
+  ctx.strokeStyle = '#e8c870'; ctx.lineWidth = 2; ctx.strokeRect(BTN.x + 1, BTN.y + 1, BTN.w - 2, BTN.h - 2);
+  text('턴 종료', BTN.x + BTN.w / 2, BTN.y + BTN.h / 2, 14, '#ffe9a0', 'center');
+
+  const u = ui.infoOpen ? (unitAt(cursor.x, cursor.y) || game.sel) : null;      // 캐릭터를 눌렀을 때만 뜨는 정보창
+  if (u) {
+  ctx.save(); ctx.translate(0, INFO.y - 372);
+  panel(INFO.x, 372, INFO.w, 102);
+  ctx.fillStyle = '#5a2222'; ctx.fillRect(INFO.x + INFO.w - 30, 378, 22, 20);                 // 닫기 버튼
+  ctx.strokeStyle = '#e8c870'; ctx.lineWidth = 1; ctx.strokeRect(INFO.x + INFO.w - 29.5, 378.5, 21, 19);
+  text('✕', INFO.x + INFO.w - 19, 388, 13, '#ffd0d0', 'center');
+
+  // 초상화
+  ctx.fillStyle = '#0a0a20'; ctx.fillRect(16, 382, 82, 82);
+  ctx.strokeStyle = '#e8c870'; ctx.strokeRect(16.5, 382.5, 81, 81);
+  if (hasChar(u)) drawCharHead(u, 17, 383, 80);
+  else if (u.hero) drawSprite(PORTRAIT_GUAN, PAL_COMMON, 57, 462, 5);
+  else drawSprite(SOLDIER, u.team === 'ally' ? PAL_ALLY : PAL_ENEMY, 57, 456, 4);
+
+  // 경험치 바 (초상화 아래)
+  ctx.fillStyle = '#000'; ctx.fillRect(16, 467, 82, 5);
+  ctx.fillStyle = '#3a2a10'; ctx.fillRect(17, 468, 80, 3);
+  if (u.team === 'ally') { ctx.fillStyle = '#ffd070'; ctx.fillRect(17, 468, Math.round(80 * u.exp / 100), 3); }
+  text(ui.infoPage ? '탭: 기본' : '탭: 능력치', INFO.x + INFO.w - 38, 388, 11, '#7a7aa0', 'right', false);
+
+  if (ui.infoPage === 0) {
+    // 이름/Lv/HP/사기
+    text(u.name, 112, 394, 18, u.team === 'ally' ? '#9af0a0' : '#ff9a9a');
+    text(`${u.cls}  Lv ${u.lv}`, 112, 416, 14, '#ffe9a0');
+    if (u.team === 'ally') text(`EXP ${u.exp}/100`, 322, 394, 12, '#ffd070', 'right');   // 경험치 (100이 되면 레벨업)
+    if (u.maxMp) text(`MP ${u.mp}/${u.maxMp}`, 214, 416, 13, '#8ac8ff');
+    text('HP', 112, 438, 13, '#ffffff');
+    hpBar(134, 434, 130, u.hp, u.max);
+    text(`${u.hp} / ${u.max}`, 272, 438, 13, '#ffffff');
+    text('사기', 112, 460, 13, '#ffffff');
+    ctx.fillStyle = '#000'; ctx.fillRect(133, 455, 132, 10);
+    ctx.fillStyle = '#1a2a4a'; ctx.fillRect(134, 456, 130, 8);
+    ctx.fillStyle = '#6ab0ff'; ctx.fillRect(134, 456, Math.round(130 * u.morale / u.mmax), 8);
+    text(`${u.morale} / ${u.mmax}`, 272, 460, 13, '#ffffff');
+    // 스탯
+    const eff = Math.round(u.atk * moraleMul(u));                        // 사기 반영 공격력
+    text('공격', 330, 394, 14, '#c8c8ff'); text(String(eff), 392, 394, 14, eff < u.atk ? '#ffb070' : '#fff', 'right');
+    text('방어', 330, 416, 14, '#c8c8ff'); text(String(u.def), 392, 416, 14, '#fff', 'right');
+    text('이동', 330, 438, 14, '#c8c8ff'); text(String(u.mov), 392, 438, 14, '#fff', 'right');
+    text('반격', 330, 460, 14, '#c8c8ff'); text(canCounter(u) ? '있음' : '없음', 392, 460, 14, canCounter(u) ? '#9af0a0' : '#9a9aaa', 'right');
+  } else {
+    // 능력치 (지력/통솔/무력/정치/매력) + 경험치 + 성장 규칙
+    text(u.name, 112, 394, 16, u.team === 'ally' ? '#9af0a0' : '#ff9a9a');
+    text(`Lv ${u.lv}`, 232, 394, 14, '#ffe9a0');
+    attrRow('지력', 112, 416, u.int, '#6ab0ff'); attrRow('통솔', 112, 438, u.lead, '#ffd070'); attrRow('무력', 112, 460, u.war, '#ff7a7a');
+    attrRow('정치', 222, 416, u.pol, '#7ae08a'); attrRow('매력', 222, 438, u.cha, '#ff9ad0');
+    text('EXP', 222, 460, 13, '#c8c8ff');
+    ctx.fillStyle = '#000'; ctx.fillRect(253, 455, 46, 10);
+    ctx.fillStyle = '#3a2a10'; ctx.fillRect(254, 456, 44, 8);
+    if (u.team === 'ally') { ctx.fillStyle = '#ffd070'; ctx.fillRect(254, 456, Math.round(44 * u.exp / 100), 8); }
+    text(u.team === 'ally' ? `${u.exp}` : '-', 304, 460, 12, '#ffffff');
+    ['공격=무력+통솔', '방어=통솔+지력', '이동=통솔+매력', '사기=매력', '군량=정치'].forEach((t, i) =>
+      text(t, 338, 392 + i * 17, 11, '#a8a8d8', 'left', false));
+  }
+  ctx.restore();
+  }
+
+  // 아래쪽 상태 표시 (턴 / 군량 / 커서가 있는 칸의 지형)
+  const T = TERRAIN[MAP[cursor.y][cursor.x]];
+  const need = units.filter(q => q.team === 'ally').reduce((n, q) => n + ration(q), 0);
+  ctx.fillStyle = 'rgba(10,12,32,0.8)'; ctx.fillRect(6, 444, Math.max(250, GBTN.x - 14), 32);
+  text(`턴 ${game.turn}/${MAX_TURN} ${game.phase === 'enemy' ? '적군' : '아군'}  ·  군량 ${game.food} (-${need}/턴)`, 12, 453, 12, game.phase === 'enemy' ? '#ff9a9a' : '#9af0a0', 'left', false);
+  text(`지형 ${T.name} (방어 +${T.def}%)  ·  좌표 ${cursor.x},${cursor.y}`, 12, 468, 12, '#cfd3ff', 'left', false);
+}
+
+// ---------- 메인 렌더 ----------
+
+// ---------- 싸우는 장면 ----------
+// 공격 결과(피해/반격)는 이미 계산된 뒤에, 그 결과를 클로즈업으로 보여주는 연출. 화면을 탭하면 건너뜀
+const BT = { shots: [260], fade: 280, pre: 380, walk: 560, walkR: 1150, hit: 200, tween: 380, back: 280, gap: 160 };   // pre: 둘이 마주 선 채 잠깐 멈춤 / walkR: 활은 화살이 다 날아갈 때까지      // 단계별 시간(ms)
+function battleSnap(a, d) {
+  return { a, d, aHp0: a.hp, dHp0: d.hp, dist: dist(a, d), terr: MAP[d.y][d.x] };
+}
+function arrowSpecs(ax0, dx0, GY) {                     // 화살 한 발 한 발의 출발/도착/시간 (장면 길이 계산과 그리기가 같이 씀)
+  const specs = [];
+    BT.shots.forEach((L, i) => {                              // 직접 쏘는 화살: 활 -> 상대 가슴
+      const R = k => rand(i, 11, k);
+      specs.push({ sx: ax0 + 78, ys: GY - 122, L, F: 360, ex: dx0 - 50 + (R(1) - 0.5) * 30, ey: GY - 110 + (R(2) - 0.5) * 30, arc: 22, col: 0 });
+    });
+    const NA = 10;
+    for (let i = 0; i < NA; i++) {                                   // 지원사격: 발마다 때/시간/높이/떨어지는 자리가 다름
+      const R = k => rand(i, 7, k);
+      specs.push({ sx: -70 - R(7) * 130, ys: GY - 250 + R(8) * 70, L: 30 + (i / (NA - 1)) * (BT.walkR - 30 - 640) + (R(1) - 0.5) * 50, F: 500 + R(2) * 140,
+        ex: dx0 + 25 + (R(3) - 0.5) * 130, ey: GY - 95 + (R(4) - 0.5) * 70, arc: 40 + R(5) * 90, col: (i + 1) % 2, behind: true });   // 캐릭터 뒤쪽에 떨어짐
+    }
+  return specs;
+}
+function startBattle(s) {
+  s.aHp1 = Math.max(0, s.a.hp); s.dHp1 = Math.max(0, s.d.hp);
+  s.ranged = rngOf(s.a) > 1 && s.dist > 1;
+  s.counter = s.aHp1 < s.aHp0;                            // 반격 맞았나
+  s.t0 = game.now; s.snd = {};
+  if (s.ranged) s.impact = Math.min(...arrowSpecs(0, 0, 0).map(a => a.L + a.F));   // 첫 화살이 닿는 때 = 맞는 연출 시작
+  const walk = s.ranged ? s.impact : BT.walk;
+  const one = Math.max(walk + BT.hit + BT.tween + BT.back, s.ranged ? BT.walkR + 400 : 0) + BT.gap;   // 한 번 치는 데 걸리는 시간 (활은 나머지 화살이 다 닿고 효과가 끝날 때까지)
+  s.t1 = BT.fade + BT.pre;                                // 둘 다 나타나 마주 선 뒤에 첫 공격 시작
+  s.t2 = s.t1 + one;                                      // 반격 시작
+  s.end = (s.counter ? s.t2 + one : s.t2) + BT.fade;
+  game.battle = s;
+}
+// 전투용 동작 시트: 열 = 0 대기 / 1 공격 준비 / 2 공격 / 3 맞음, 오른쪽을 본 그림 (왼쪽 유닛은 좌우반전). 시트 번호는 맵 그림과 같음(0 영웅, 1 아군, 2 적군), 행도 같음
+// gy: 행마다 발(그림자 포함) 아래 끝 y. 그림 안에 그림자가 이미 있음
+const BSH = [
+  { src: 'assets/battle1.png', run: 'assets/run1.png', gy: [206, 213, 201, 213] },   // run: 달리기 4프레임 시트 (같은 칸 구성, 발 높이는 gy를 같이 씀)
+  { src: 'assets/battle2.png', run: 'assets/run2.png', gy: [188, 214, 190, 215], noArrowX: 203 },    // noArrowX: 궁병 쏜 자세에서 활 몸 부분이 끝나는 x (그 오른쪽은 화살)
+  { src: 'assets/battle3.png', run: 'assets/run3.png', gy: [210, 216, 195, 216], noArrowX: 199 },
+];
+BSH.forEach(s => {
+  s.img = new Image(); s.img.onload = () => { s.ok = true; }; s.img.src = s.src;
+  s.runImg = new Image(); s.runImg.onload = () => { s.runOk = true; }; s.runImg.src = s.run;
+});
+const BSCALE = 1.15;
+// 화살 그림 시트 (256x128 칸, 4열 x 2행): 1행 = 날아가는 화살 4종 (오른쪽을 향함, 촉 끝 x≈215, 중심선 y=64), 2행 = 맞았을 때 효과 4프레임 (중심 128,64)
+const ARROW_SIZE = 0.6;                                  // 날아오는 화살 크기 (원본 칸 대비 배율. 이전 0.3)
+const ARW = { img: new Image(), ok: false };
+ARW.img.onload = () => { ARW.ok = true; }; ARW.img.src = 'assets/arrow.png';
+function battleSprite(u, x, groundY, pose, flip, alpha, flash) {   // 전투 동작 그림 한 장을 발이 (x, groundY)에 오게 그림
+  const B = BSH[u.sh || 0], r = u.spr, s = BSCALE;
+  if (!B.ok) return false;
+  ctx.save();
+  ctx.translate(x, groundY); if (flip) ctx.scale(-1, 1);
+  if (r === 2 && pose === 2 && B.noArrowX) {                  // 궁병 쏜 자세: 그림 속에 같이 그려진 날아가는 화살은 잘라냄 (화살은 코드로 날림)
+    ctx.beginPath(); ctx.rect(-144 * s, -B.gy[r] * s, B.noArrowX * s, 216 * s); ctx.clip();
+  }
+  ctx.globalAlpha = alpha;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  const run = pose >= 4 && B.runOk;                          // pose 4~7 = 달리기 프레임 0~3
+  ctx.drawImage(run ? B.runImg : B.img, (run ? pose - 4 : Math.min(pose, 3)) * 288, r * 216, 288, 216, -144 * s, -B.gy[r] * s, 288 * s, 216 * s);
+  if (flash > 0 && !run) {                                        // 맞는 순간 하얗게 번쩍 (그림 모양 그대로)
+    ctx.globalAlpha = alpha * flash;
+    ctx.drawImage(battleFlashCanvas(B.img, B.src, r, pose, s), -144 * s, -B.gy[r] * s);
+  }
+  ctx.restore();
+  return true;
+}
+function drawBattleSprite(u, x, groundY, face, alpha) {
+  const S = CH[u.sh || 0], r = u.spr, s = charScale(r) * 4;
+  if (!S.ok) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, groundY, 80 * s / 0.96, 14, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(S.img, face * 288, r * 216, 288, 216, x - 144 * s, groundY - S.foot[r][face] * s, 288 * s, 216 * s);
+  ctx.restore();
+}
+function drawBattleBg(terr) {                             // 지형에 따라 배경색을 바꾼 코드 배경 (그림이 생기면 교체)
+  const g = ctx.createLinearGradient(0, 0, 0, 300);
+  g.addColorStop(0, '#5f94cf'); g.addColorStop(1, '#cfe3f3');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, 480);
+  ctx.fillStyle = '#7d8fa6';                              // 먼 산
+  ctx.beginPath(); ctx.moveTo(0, 300);
+  for (let x = 0; x <= W; x += 40) ctx.lineTo(x, 255 - 30 * Math.abs(Math.sin(x * 0.011 + 1)) - 12 * Math.sin(x * 0.05));
+  ctx.lineTo(W, 300); ctx.closePath(); ctx.fill();
+  const ground = { D: ['#c4a068', '#9f7c49'], F: ['#3f8a33', '#2d6e26'], T: ['#4f9d3a', '#43882f'], Z: ['#6a9a3a', '#5a8a2e'],
+    W: ['#4a8ad8', '#2a5fa8'], K: ['#5a9ae8', '#3a7ac8'], B: ['#9a7a46', '#7a5a2e'], M: ['#8a8478', '#6a645a'], J: ['#8a8478', '#6a645a'] }[terr] || ['#5fb046', '#43882f'];
+  const gg = ctx.createLinearGradient(0, 300, 0, 480); gg.addColorStop(0, ground[0]); gg.addColorStop(1, ground[1]);
+  ctx.fillStyle = gg; ctx.fillRect(0, 300, W, 180);
+  if ('FTZ'.includes(terr)) {                             // 숲/수풀: 뒤쪽에 나무들
+    for (let i = 0; i < 14; i++) {
+      const x = 20 + i * (W / 13), y = 300 + (i % 3) * 6;
+      ctx.fillStyle = '#5a3a1e'; ctx.fillRect(x - 3, y - 14, 6, 16);
+      ['#2d6e26', '#38832f', '#47983a'].forEach((c, n) => {
+        ctx.fillStyle = c; ctx.beginPath();
+        ctx.moveTo(x, y - 70 - n * 4 + n * 18); ctx.lineTo(x + 28 - n * 4, y - 20 - n * 6 + n * 2); ctx.lineTo(x - 28 + n * 4, y - 20 - n * 6 + n * 2); ctx.closePath(); ctx.fill();
+      });
+    }
+  }
+}
+function battlePlate(u, x, hp0, hp, right) {              // 이름/체력 표시판
+  const w = 200, px = right ? x - w : x, py = 16;
+  ctx.fillStyle = 'rgba(10,14,30,0.82)'; ctx.fillRect(px, py, w, 52);
+  ctx.strokeStyle = u.team === 'ally' ? '#5aa0ff' : '#ff6a5a'; ctx.lineWidth = 2; ctx.strokeRect(px + 1, py + 1, w - 2, 50);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(`${u.name}  Lv ${u.lv}`, px + 10, py + 20);
+  ctx.fillStyle = '#4a1a1a'; ctx.fillRect(px + 10, py + 28, w - 20, 10);
+  const r = Math.max(0, hp) / u.max;
+  ctx.fillStyle = r > 0.5 ? '#3ac84a' : r > 0.25 ? '#e0c030' : '#d83a3a'; ctx.fillRect(px + 10, py + 28, (w - 20) * r, 10);
+  ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText(`${Math.round(Math.max(0, hp))} / ${u.max}`, px + w - 10, py + 48);
+}
+const easeOut = x => 1 - (1 - x) * (1 - x);
+function drawBattle() {
+  const s = game.battle; if (!s) return;
+  const t = game.now - s.t0;
+  if (t > s.end) { game.battle = null; return; }
+  const A = s.a, D = s.d, GY = 400;
+  const ax0 = W * (s.ranged ? 0.12 : 0.30), dx0 = W * 0.72;   // 공격자는 왼쪽, 방어자는 오른쪽에서 서로 마주 봄 (활은 더 멀리 떨어져 섬)
+  const LUNGE = Math.min(250, (dx0 - ax0) * 0.55);          // 달려서 다가가는 거리
+  // 한 번 치는 동작: 앞으로 다가감 -> 맞음 -> 체력 줄어듦 -> 물러남
+  // 서 있는 자세는 열 1(오른쪽을 보는 자세)을 씀: 열 0은 정면/왼쪽을 보는 그림이 섞여 있어서 서로 마주 보지 않음
+  const phase = (t0, atk, ranged) => {
+    const q = t - t0, L = ranged ? 0 : LUNGE, WK = ranged ? s.impact : BT.walk, AFTER = ranged ? 2 : 1;   // 활은 다 쏜 뒤엔 빈 활 자세(2)
+    if (q < 0) return { off: 0, hitT: -1, pose: 1 };
+    if (q < WK) return { off: ranged ? 0 : (q / WK) * L, hitT: -1, pose: ranged ? (q >= BT.shots[BT.shots.length - 1] || BT.shots.some(L0 => q >= L0 && q < L0 + 170) ? 2 : 1) : 4 + Math.floor(q / 85) % 4 };   // 근접은 달리기 프레임을 돌리며 달려감
+    const h = q - WK;
+    if (h < BT.hit + BT.tween) return { off: L, hitT: h, pose: 2 };
+    const b = h - BT.hit - BT.tween;
+    if (b < BT.back) return { off: L * (1 - easeOut(b / BT.back)), hitT: BT.hit + BT.tween + b, pose: AFTER };
+    return { off: 0, hitT: BT.hit + BT.tween + BT.back, pose: AFTER };
+  };
+  const p1 = phase(s.t1, true, s.ranged);
+  const p2 = s.counter ? phase(s.t2, false, false) : { off: 0, hitT: -1, pose: 1 };
+  const fadeA = t < BT.fade ? t / BT.fade : (t > s.end - BT.fade ? (s.end - t) / BT.fade : 1);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, fadeA));
+  drawBattleBg(s.terr);
+  // 활: (1) 궁병이 직접 쏘는 화살 (BT.shots 개수만큼, 지금은 1발)이 활에서 상대에게 곧게 날아가고, (2) 뒤에서 지원사격하듯 화살 10발이 화면 밖에서 산탄처럼 흩어져 날아옴
+  const drawArrows = behind => {                          // behind=true: 캐릭터 뒤쪽에 떨어지는 지원사격 화살 (캐릭터보다 먼저 그림), false: 직접 쏜 화살
+    if (!s.ranged) return;
+    const q = t - s.t1, specs = arrowSpecs(ax0, dx0, GY);
+    specs.forEach((a, n) => {
+      if (!!a.behind !== behind) return;
+      const f = (q - a.L) / a.F;
+      if (f >= 0 && f <= 1) {                                        // 날아가는 중
+        const x = a.sx + (a.ex - a.sx) * f, y = a.ys + (a.ey - a.ys) * f - Math.sin(f * Math.PI) * a.arc;
+        const ang = Math.atan2((a.ey - a.ys) - Math.cos(f * Math.PI) * Math.PI * a.arc, a.ex - a.sx);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+        if (ARW.ok) {                                                // 화살 그림 (촉 끝이 날아가는 위치에 오게)
+          const k = ARROW_SIZE; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(ARW.img, a.col * 256, 0, 256, 128, -215 * k, -64 * k, 256 * k, 128 * k);
+        } else {                                                     // 그림을 못 읽었을 때: 코드 화살
+          ctx.strokeStyle = '#6a4a2a'; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-28, 0); ctx.lineTo(2, 0); ctx.stroke();
+          ctx.fillStyle = '#d8d0c0'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(1, -3.5); ctx.lineTo(1, 3.5); ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+      }
+      const age = q - (a.L + a.F);                                   // 닿은 뒤: 번쩍이는 효과 4프레임
+      if (ARW.ok && age >= 0 && age < 360) {
+        const k = 0.45 + rand(n, 5, 6) * 0.25;
+        ctx.drawImage(ARW.img, Math.floor(age / 90) * 256, 128, 256, 128, a.ex - 128 * k, a.ey - 64 * k, 256 * k, 128 * k);
+      }
+    });
+  };
+  // 체력 (맞은 뒤 부드럽게 줄어듦)
+  const tw = (hitT, from, to) => hitT < BT.hit ? from : from + (to - from) * Math.min(1, (hitT - BT.hit) / BT.tween);
+  const dHp = p1.hitT >= 0 ? tw(p1.hitT, s.dHp0, s.dHp1) : s.dHp0;
+  const aHp = p2.hitT >= 0 ? tw(p2.hitT, s.aHp0, s.aHp1) : s.aHp0;
+  // 스프라이트
+  const shake = (hitT) => (hitT >= 0 && hitT < BT.hit + 150) ? Math.sin(hitT * 0.09) * 6 * (1 - hitT / (BT.hit + 150)) : 0;
+  const dDead = s.dHp1 <= 0 && p1.hitT > BT.hit + BT.tween;
+  const aDead = s.aHp1 <= 0 && p2.hitT > BT.hit + BT.tween;
+  // 효과음: 각 소리는 장면마다 한 번씩만 (조건이 처음 참이 되는 순간)
+  const once = (key, cond, name, v) => { if (cond && !s.snd[key]) { s.snd[key] = 1; sfx(name, v); } };
+  const q1 = t - s.t1, q2 = t - s.t2;
+  if (s.ranged) {
+    once('bow', q1 >= BT.shots[0], 'bow');
+    arrowSpecs(ax0, dx0, GY).forEach((a, n) => {
+      once('w' + n, q1 >= a.L && (!a.behind || n % 3 === 0), 'whoosh', a.behind ? 0.5 : 1);
+      once('h' + n, q1 >= a.L + a.F, 'arrowHit', a.behind ? 0.55 : 1);
+    });
+  } else if (q1 >= 0 && q1 < BT.walk) once('r1_' + Math.floor(q1 / 170), true, isMount(A) ? 'hoof' : 'step');
+  if (!s.ranged) { once('s1', p1.hitT >= 0, 'slash'); once('b1', p1.hitT >= BT.hit && s.dHp0 > s.dHp1, 'hit'); }
+  if (s.counter) {
+    if (q2 >= 0 && q2 < BT.walk) once('r2_' + Math.floor(q2 / 170), true, isMount(D) ? 'hoof' : 'step');
+    once('s2', p2.hitT >= 0, 'slash'); once('b2', p2.hitT >= BT.hit && s.aHp0 > s.aHp1, 'hit');
+  }
+  once('fd', dDead, 'fall'); once('fa', aDead, 'fall');
+  const hurt = hitT => hitT >= 0 && hitT < BT.hit + BT.tween * 0.8;           // 맞은 자세를 보여주는 구간
+  const drawOne = (u, x, flip, hitT, pose, dead) => {
+    const a = dead ? Math.max(0, 1 - (hitT - BT.hit - BT.tween) / 250) : 1;
+    const flash = (hitT >= 0 && hitT < BT.hit + 120) ? 0.75 * (1 - hitT / (BT.hit + 120)) : 0;
+    if (!battleSprite(u, x + shake(hitT), GY, hurt(hitT) ? 3 : pose, flip, a, flash)) {   // 동작 시트가 아직 없으면 맵 그림으로
+      drawBattleSprite(u, x + shake(hitT), GY, flip ? 0 : 3, a);
+    }
+  };
+  drawArrows(true);                                       // 뒤쪽에 떨어지는 화살은 캐릭터보다 먼저(뒤에) 그림
+  drawOne(A, ax0 + p1.off, false, p2.hitT, p1.pose, aDead);
+  drawOne(D, dx0 - p2.off, true, p1.hitT, p2.pose, dDead);
+  drawArrows(false);                                      // 앞쪽(직접 쏜 화살)
+  // 피해 숫자
+  const dmgText = (u, x, hitT, dmg) => {
+    if (hitT < BT.hit - 80 || dmg <= 0) return;
+    const q = (hitT - (BT.hit - 80)) / 700, y = GY - 190 - Math.min(1, q) * 34;
+    ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 5; ctx.strokeStyle = '#401010';
+    ctx.strokeText(`-${dmg}`, x, y); ctx.fillStyle = u.team === 'ally' ? '#ff9a9a' : '#ffe9a0'; ctx.fillText(`-${dmg}`, x, y);
+  };
+  dmgText(D, dx0, p1.hitT, Math.round(s.dHp0 - s.dHp1));
+  dmgText(A, ax0, p2.hitT, Math.round(s.aHp0 - s.aHp1));
+  battlePlate(A, 16, s.aHp0, aHp, false);
+  battlePlate(D, W - 16, s.dHp0, dHp, true);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('탭하면 건너뜀', W / 2, 470);
+  ctx.restore();
+}
+const flashCache = new Map();
+function battleFlashCanvas(img, src, r, col, sc) {        // 그림 모양 그대로 하얗게 칠한 캔버스 (처음 한 번만 만듦)
+  const k = `${src},${r},${col},${sc}`; let c = flashCache.get(k);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = Math.ceil(288 * sc); c.height = Math.ceil(216 * sc);
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+    g.drawImage(img, col * 288, r * 216, 288, 216, 0, 0, 288 * sc, 216 * sc);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    flashCache.set(k, c);
+  }
+  return c;
+}
+
+function render(t) {
+  game.now = t;
+  checkEnd();
+  autoEndTurn();
+  updateCam();
+  ctx.fillStyle = '#0d0d22'; ctx.fillRect(0, 0, W, 480);
+  ctx.save();                                            // 월드(맵) 영역만 확대
+  ctx.beginPath(); ctx.rect(0, 0, MW, MAPH); ctx.clip();
+  ctx.translate(VCX, VCY); ctx.scale(cam.z, cam.z); ctx.translate(-cam.cx, -cam.cy);
+  // 뒤에서 앞으로(x+y 순) 그려 겹침 정렬
+  for (let d = 0; d <= (N - 1) * 2; d++) {                // 뒤에서 앞으로: 타일 -> 표시 -> 나무(코드 그림) -> 유닛
+    for (let x = 0; x < N; x++) {
+      const y = d - x;
+      if (y < 0 || y >= N) continue;
+      drawTile(x, y);
+      drawMarks(x, y, t);
+      if (ui.grid) drawGridCell(x, y);
+      if (MAP[y][x] === 'F' && !TILE_IMG.forest) drawTree(x, y);
+      const u = unitAt(x, y);
+      if (u && !u.anim) drawUnit(u);
+    }
+  }
+  units.filter(u => u.anim).forEach(drawUnit);   // 이동 중인 유닛은 맨 위에
+  drawCursor(t);
+  drawFx(t);
+  ctx.restore();
+  if (listShown()) { ctx.fillStyle = '#0d0d22'; ctx.fillRect(panelX(), 0, PANEL_W, 480); ctx.fillStyle = '#3a3a6a'; ctx.fillRect(panelX(), 0, 2, 480); }   // 부대 창: 맵 위를 덮음 (버튼보다 먼저 그림)
+  drawUI();
+  drawList();
+  drawCmdMenu();
+  drawZoomBtn();
+  drawGridBtn();
+  drawBanner();
+  drawToast();
+  drawSettings();
+  drawBattle();
+  requestAnimationFrame(render);
+}
+
+// ---------- 오른쪽 부대 창 열기/닫기 (맵 위를 덮는 창: 열고 닫아도 지도 시점은 그대로) ----------
+function setMapWidth(keepView) {
+  MW = W; VCX = W / 2;                                     // 맵 화면은 항상 전체 폭: 부대 창은 맵 위를 덮을 뿐, 지도 시점은 안 바뀜
+  FZ = Math.min(1, (W - 200) / (N * TW), (MAPH - 60) / (MAP_Y1 - MAP_Y0));   // 맵 전체가 들어오는 배율
+}
+const panelX = () => W - PANEL_W;                          // 부대 창 왼쪽 끝
+const inPanel = px => listShown() && px >= panelX();   // 지시 창이 떠 있는 동안엔 부대 창이 숨으므로 아래 지도가 그대로 보이고 눌림
+const handleRect = () => ({ x: (settings.panel ? panelX() : W) - HANDLE.w, y: HANDLE.y, w: HANDLE.w, h: HANDLE.h });
+function drawHandle() {
+  const r = handleRect();
+  ctx.fillStyle = 'rgba(10,12,32,0.9)'; ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = '#ffe650'; ctx.lineWidth = 2; ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+  text(settings.panel ? '▶' : '◀', r.x + r.w / 2, r.y + r.h / 2, 12, '#ffe9a0', 'center');
+}
+
+// ---------- 효과음 (파일 없이 Web Audio로 합성) ----------
+const SND = { ctx: null, buf: null, last: {} };
+const SVOL = { on: 1, low: 0.4, off: 0 };
+function audioCtx() {                                    // 첫 터치 때 만들어 켬 (폰은 터치 전엔 소리를 막음)
+  if (settings.sound === 'off') return null;
+  if (!SND.ctx) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; SND.ctx = new AC();
+      const n = SND.ctx.sampleRate; SND.buf = SND.ctx.createBuffer(1, n, n);
+      const d = SND.buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;   // 1초짜리 흰 잡음
+    } catch (e) { return null; }
+  }
+  if (SND.ctx.state === 'suspended') SND.ctx.resume();
+  return SND.ctx;
+}
+function tone(c, f0, f1, dur, type, vol, delay = 0) {    // 음높이가 f0 -> f1로 변하는 소리
+  const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.03);
+}
+function noise(c, dur, vol, f0, f1, ftype, delay = 0) {   // 잡음에 필터를 걸어 f0 -> f1로 쓸어 줌 (발소리/바람/타격)
+  const t = c.currentTime + delay, s = c.createBufferSource(), flt = c.createBiquadFilter(), g = c.createGain();
+  s.buffer = SND.buf; flt.type = ftype; flt.frequency.setValueAtTime(f0, t); flt.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(flt); flt.connect(g); g.connect(c.destination); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.03);
+}
+const SFX = {
+  select: (c, k) => tone(c, 880, 1320, 0.07, 'square', 0.07 * k),
+  tick:   (c, k) => tone(c, 620, 560, 0.05, 'square', 0.06 * k),
+  step:   (c, k) => { const r = 0.85 + Math.random() * 0.3; noise(c, 0.08, 0.28 * k, 1100 * r, 260, 'lowpass'); tone(c, 95 * r, 55, 0.07, 'sine', 0.22 * k); },
+  hoof:   (c, k) => { noise(c, 0.05, 0.26 * k, 1500, 500, 'lowpass'); tone(c, 130, 70, 0.05, 'sine', 0.2 * k); noise(c, 0.05, 0.2 * k, 1300, 450, 'lowpass', 0.075); tone(c, 115, 65, 0.05, 'sine', 0.16 * k, 0.075); },
+  bow:    (c, k) => { tone(c, 260, 140, 0.16, 'triangle', 0.16 * k); noise(c, 0.1, 0.1 * k, 2500, 900, 'bandpass'); },
+  whoosh: (c, k) => noise(c, 0.4, 0.09 * k, 3200, 700, 'bandpass'),
+  arrowHit: (c, k) => { noise(c, 0.08, 0.28 * k, 1800, 400, 'lowpass'); tone(c, 170, 80, 0.08, 'sine', 0.22 * k); },
+  slash:  (c, k) => { noise(c, 0.13, 0.2 * k, 3000, 7000, 'highpass'); tone(c, 1700, 1500, 0.22, 'triangle', 0.06 * k); },
+  hit:    (c, k) => { noise(c, 0.14, 0.4 * k, 1300, 200, 'lowpass'); tone(c, 150, 45, 0.16, 'sine', 0.45 * k); },
+  fall:   (c, k) => { tone(c, 170, 38, 0.5, 'sine', 0.4 * k); noise(c, 0.35, 0.2 * k, 600, 90, 'lowpass'); },
+  drumA:  (c, k) => { for (let i = 0; i < 2; i++) { tone(c, 150, 70, 0.22, 'sine', 0.5 * k, i * 0.22); tone(c, 900, 600, 0.05, 'triangle', 0.06 * k, i * 0.22); } },
+  drumE:  (c, k) => { for (let i = 0; i < 3; i++) tone(c, 100, 45, 0.26, 'sine', 0.55 * k, i * 0.2); },
+  win:    (c, k) => [523, 659, 784, 1047].forEach((f, i) => tone(c, f, f, i === 3 ? 0.7 : 0.2, 'triangle', 0.16 * k, i * 0.17)),
+  lose:   (c, k) => [392, 349, 330, 262].forEach((f, i) => tone(c, f, f * 0.98, i === 3 ? 0.9 : 0.3, 'sawtooth', 0.07 * k, i * 0.3)),
+};
+const SFX_GAP = { step: 55, hoof: 70, arrowHit: 35, whoosh: 45, hit: 60 };       // 같은 소리가 한꺼번에 겹쳐 시끄러워지지 않게 최소 간격(ms)
+function sfx(name, v = 1) {
+  const k = (SVOL[settings.sound] ?? 1) * v;
+  if (k <= 0 || !SFX[name]) return;
+  const now = performance.now(), gap = SFX_GAP[name] || 0;
+  if (gap && now - (SND.last[name] || 0) < gap) return;
+  SND.last[name] = now;
+  const c = audioCtx(); if (!c) return;
+  try { SFX[name](c, k); } catch (e) {}
+}
+const isMount = u => u.spr === 1 || u.spr === 3;
+function stepSound(u) {                                  // 한 칸 걸을 때마다 발소리 (화면 밖 유닛은 소리 안 냄)
+  const { sx, sy } = iso(u.x, u.y), p = toScreen(sx, sy);
+  if (p.px < 0 || p.px > W || p.py < 0 || p.py > MAPH) return;
+  sfx(isMount(u) ? 'hoof' : 'step', u.team === 'ally' ? 1 : 0.8);
+}
+
+// ---------- 화면 크기/가로 모드 대응 ----------
+function layout() {
+  const portrait = innerHeight > innerWidth;
+  rotDeg = (settings.orient !== 'auto' && portrait) ? (settings.orient === 'left' ? 90 : -90) : 0;
+  const ew = rotDeg ? innerHeight : innerWidth, eh = rotDeg ? innerWidth : innerHeight;   // 돌린 뒤의 가로/세로
+  const nw = Math.max(640, Math.min(1100, Math.round(480 * ew / eh / 2) * 2));            // 폰 비율에 맞춘 논리 폭
+  if (nw !== W || cv.width !== nw || !layout.done) {
+    W = nw; cv.width = W; cv.height = 480;
+    INFO.w = Math.min(470, W - 200);                     // 정보창이 오른쪽 목록과 안 겹치게
+    ctx.imageSmoothingEnabled = false;                   // 캔버스 크기를 바꾸면 초기화되므로 다시 설정
+    OX = MCX = W / 2;
+    setMapWidth(false);
+    BTN.x = W - 100; ZBTN.x = W - 200; GBTN.x = W - 284; CM.x = W - 120; CM_BACK.x = CM.x + 6; SBTN.x = W - 84;
+    SPANEL.x = W / 2 - 220; SZOOM.x = SFOLLOW.x = SORIENT.x = SSOUND.x = W / 2 - 200; SCLOSE.x = W / 2 + 10; SMENU.x = W / 2 - 110;
+    initZoom();
+  }
+  layout.done = true;
+  const sc = Math.min(ew / W, eh / 480);                 // 화면에 꽉 차게 확대
+  cv.style.position = 'fixed'; cv.style.left = '50%'; cv.style.top = '50%';
+  cv.style.width = (W * sc) + 'px'; cv.style.height = (480 * sc) + 'px';
+  cv.style.transform = `translate(-50%,-50%) rotate(${rotDeg}deg)`;
+  document.getElementById('rot').style.display = (portrait && settings.orient === 'auto') ? 'block' : 'none';
+}
+layout();
+addEventListener('resize', layout);
+addEventListener('orientationchange', () => setTimeout(layout, 200));
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
